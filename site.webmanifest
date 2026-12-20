@@ -1,0 +1,18 @@
+{
+  "id": "./index.html",
+  "name": "TrailTrace",
+  "short_name": "TrailTrace",
+  "description": "Record GPS routes and export your tracks.",
+  "lang": "en",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f9fc",
+  "theme_color": "#f5f9fc",
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "./assets/icons/android-chrome-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icons/android-chrome-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

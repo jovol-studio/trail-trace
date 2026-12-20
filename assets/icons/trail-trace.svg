@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs><clipPath id="tile"><rect width="128" height="128" rx="29"/></clipPath><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#219cdd"/><stop offset="1" stop-color="#a9e3fb"/></linearGradient></defs>
+  <g clip-path="url(#tile)">
+    <path fill="url(#sky)" d="M0 0h128v128H0z"/>
+    <path d="M-12 84 37 43 67 71 99 46 140 80v60H-12Z" fill="#d8f2fc"/>
+    <path d="M-10 106 36 76 65 96 101 68 140 96v40H-10Z" fill="#79c9ed"/>
+    <path d="M0 121 32 105 68 118 106 94 137 110v20H0Z" fill="#36a8db"/>
+    <path d="M30 100h29c24 0 26-28 7-28H51c-18 0-18-24 1-24h32" fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M30 100h29c24 0 26-28 7-28H51c-18 0-18-24 1-24h32" fill="none" stroke="#f58a35" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="30" cy="100" r="8" fill="#fff"/><circle cx="30" cy="100" r="4" fill="#0781bd"/>
+    <path d="M104 34c0 14-19 29-19 29S66 48 66 34a19 19 0 0 1 38 0Z" fill="#fff"/>
+    <path d="M100 34c0 10-15 24-15 24S70 44 70 34a15 15 0 0 1 30 0Z" fill="#f58a35"/>
+    <circle cx="85" cy="34" r="6" fill="#fff"/>
+  </g>
+</svg>

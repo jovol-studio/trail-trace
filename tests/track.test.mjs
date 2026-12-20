@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { distance, distanceBetween, validPoint, toGPX } from './track.mjs';
+import { distance, distanceBetween, validPoint, toGPX } from '../assets/track.mjs';
 
 test('great circle distance matches one degree along the equator', () => {
   assert.ok(Math.abs(distanceBetween({ lat: 0, lon: 0 }, { lat: 0, lon: 1 }) - 111194.93) < 1);

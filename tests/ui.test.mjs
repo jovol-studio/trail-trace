@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { defaultSettings, normalizeSettings, formatDistance, coordinateRows } from '../assets/ui.mjs';
+
+test('settings recover safely from invalid stored values', () => {
+  assert.deepEqual(normalizeSettings(null), defaultSettings);
+  assert.deepEqual(normalizeSettings({ units: 'other', maxAccuracy: -1, keepAwake: 'false' }), defaultSettings);
+  assert.deepEqual(normalizeSettings({ units: 'mi', maxAccuracy: 25, keepAwake: false }), { units: 'mi', maxAccuracy: 25, keepAwake: false });
+});
+test('distance display converts kilometres and miles', () => {
+  assert.equal(formatDistance(1609.344, 'mi'), '1.00 mi');
+  assert.equal(formatDistance(1609.344), '1.61 km');
+});
+test('coordinates retain sequence and segment boundaries, including missing GPX metadata', () => {
+  const rows = coordinateRows({ segments: [[{ lat: -33.12345678, lon: 151.1, time: 0, accuracy: 12.6 }], [{ lat: 0, lon: 0, time: null }]] });
+  assert.equal(rows[0].lat, '-33.123457');
+  assert.equal(rows[0].lon, '151.100000');
+  assert.equal(rows[0].accuracy, '±13 m');
+  assert.notEqual(rows[0].time, 'Not recorded');
+  assert.equal(rows[1].index, 2);
+  assert.equal(rows[1].segment, 2);
+  assert.equal(rows[1].time, 'Not recorded');
+  assert.equal(rows[1].accuracy, 'Not recorded');
+  assert.deepEqual(coordinateRows(null), []);
+});
