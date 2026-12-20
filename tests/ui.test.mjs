@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultSettings, normalizeSettings, formatDistance, coordinateRows } from '../assets/ui.mjs';
+import { defaultSettings, normalizeSettings, formatDistance, coordinateRows, exportFilename } from '../assets/ui.mjs';
 
 test('settings recover safely from invalid stored values', () => {
   assert.deepEqual(normalizeSettings(null), defaultSettings);
@@ -22,4 +22,11 @@ test('coordinates retain sequence and segment boundaries, including missing GPX 
   assert.equal(rows[1].time, 'Not recorded');
   assert.equal(rows[1].accuracy, 'Not recorded');
   assert.deepEqual(coordinateRows(null), []);
+});
+
+test('exports use a zero-padded local timestamp and app name for both formats', () => {
+  const date = new Date(2026, 11, 21, 10, 23, 45);
+  assert.equal(exportFilename('png', date), '20261221102345-TrailTrace.png');
+  assert.equal(exportFilename('gpx', date), '20261221102345-TrailTrace.gpx');
+  assert.equal(exportFilename('png', new Date(2026, 0, 2, 3, 4, 5)), '20260102030405-TrailTrace.png');
 });

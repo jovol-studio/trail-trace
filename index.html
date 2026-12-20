@@ -24,6 +24,7 @@
       <button class="app-brand" id="about-button" type="button" aria-label="About TrailTrace and sharing" aria-haspopup="dialog" aria-controls="about-dialog"><img src="assets/icons/trail-trace.svg" width="36" height="36" alt=""><span>TrailTrace</span></button>
       <nav class="header-actions" aria-label="App actions">
         <button class="icon-button" id="reset-button" type="button" disabled aria-label="Reset recording" title="Reset recording"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11a8.5 8.5 0 1 1 2.2 6.3M3.5 4.5V11h6.5"></path></svg></button>
+        <button class="icon-button" id="save-photo" type="button" disabled aria-label="Save map photo" title="Save map photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3h4l2 3h4v14H4Z"></path><circle cx="12" cy="13" r="4"></circle></svg></button>
       <button class="icon-button" id="settings-button" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-controls="settings-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"></path><circle cx="9" cy="7" r="3"></circle><circle cx="15" cy="17" r="3"></circle></svg></button>
       </nav>
     </header>
@@ -33,13 +34,14 @@
         <div class="map-toolbar">
           <button id="fit" class="icon-button" type="button" aria-label="Fit route to map" title="Fit route to map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"></path><path d="m8 15 3-6 5 3"></path><circle cx="8" cy="15" r="1.5"></circle><circle cx="16" cy="12" r="1.5"></circle></svg></button>
           <button id="follow" class="icon-button" type="button" aria-label="Follow location" title="Follow location: off" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"></circle><path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path><circle class="location-dot" cx="12" cy="12" r="2.5"></circle></svg></button>
-          <button id="map-style" class="icon-button" type="button" aria-label="Map style: Standard. Switch to Light" title="Map style: Standard. Switch to Light"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"></path></svg></button>
+          <button id="map-style" class="icon-button" type="button" aria-label="Map layer: Standard. Switch to CyclOSM" title="Map layer: Standard. Switch to CyclOSM"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"></path></svg></button>
         </div>
+        <p id="map-layer-status" class="map-layer-status" role="status" hidden></p>
       </section>
       <div class="control-column">
         <section class="panel recorder" aria-label="Recording controls">
           <div class="setting-field">
-            <div class="trip-name-heading"><label for="trip-name">Trip name</label><span id="state" class="pill">Ready</span></div>
+            <div class="trip-name-heading"><label for="trip-name">Trip name</label><div class="trip-badges"><span id="map-appearance" class="appearance-badge" aria-live="polite">Standard</span><span id="state" class="pill">Ready</span></div></div>
             <input id="trip-name" maxlength="100" placeholder="Enter trip name">
           </div>
           <div class="stats">
@@ -55,10 +57,6 @@
           </div>
           <div class="record-details"><span id="accuracy">Awaiting GPS</span></div>
           <p id="status" class="status" role="status" aria-live="polite">Start recording to allow location access.</p>
-        </section>
-        <section class="panel library" aria-labelledby="trips-title">
-          <div class="section-heading"><h2 id="trips-title">Saved Trips</h2></div>
-          <div id="trips"></div>
         </section>
         <section class="panel coordinates-panel" aria-labelledby="coordinates-title">
           <div class="section-heading"><h2 id="coordinates-title">Recorded coordinates</h2><span id="coordinate-count" class="muted">0 points</span></div>
@@ -77,9 +75,9 @@
       <p>Record your location, view the route, and export a GPX track.</p>
       <button id="share-app-button" class="share-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M5 13v7h14v-7"></path></svg>Share this app</button>
       <p id="share-app-status" class="status" role="status"></p><input id="share-app-link" type="url" aria-label="Link to TrailTrace" readonly hidden>
-      <section class="about-section"><h3>How to use</h3><ol><li>Allow location access when you start recording.</li><li>Use Start Recording and Stop Recording like a stopwatch. Start again to continue the same trip; Reset clears the timer and current view. Stopping keeps the trip in Saved trips when browser storage is available.</li><li>Review the coordinates or export GPX for a backup.</li></ol></section>
-      <section class="about-section"><h3>Recording on a phone</h3><p>Keep this page visible and your screen unlocked. A locked screen or another app can interrupt tracking. Adding to your Home Screen does not enable background GPS. Use HTTPS or localhost for location access.</p><p>Points arrive when your browser reports a location. Recording time includes time stationary or waiting for GPS. Pauses and gaps over a minute start a new route segment.</p></section>
-      <section class="about-section"><h3>Your data</h3><p>Trips stay in this browser when storage is available. Clearing site data removes them. Export GPX to keep a copy. The map uses OpenStreetMap tiles and Leaflet from jsDelivr; these services receive network requests. GPS records are not uploaded by this app.</p></section>
+      <section class="about-section"><h3>How to use</h3><ol><li>Allow location access when you start recording.</li><li>Use Start Recording and Stop Recording like a stopwatch. Start again to continue the same trip; Reset deletes the current recording, coordinates, and timer from this browser. Your current recording and running or stopped state are restored after refresh when browser storage is available.</li><li>Review the coordinates or export GPX for a backup.</li></ol></section>
+      <section class="about-section"><h3>Recording on a phone</h3><p>Keep this page visible and your screen unlocked. A locked screen or another app can interrupt tracking. Adding to your Home Screen does not enable background GPS. Use HTTPS or localhost for location access.</p><p>Points arrive when your browser reports a location. Recording time includes time stationary or waiting for GPS. Pauses, page reloads, and gaps over a minute start a new route segment. A running timer continues across a reload, but GPS points cannot be collected while the page is closed.</p></section>
+      <section class="about-section"><h3>Your data</h3><p>One current recording stays in this browser when storage is available. Reset or clearing site data removes it. Export GPX to keep a copy. The map uses tiles from OpenStreetMap, OpenStreetMap France, or OpenStreetMap Germany (depending on the selected layer), and Leaflet from jsDelivr; these services receive network requests. GPS records are not uploaded by this app.</p></section>
     </form>
   </dialog>
   <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="settings-title">

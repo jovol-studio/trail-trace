@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as track from '../assets/track.mjs';
 import * as ui from '../assets/ui.mjs';
+import { mapLayers } from '../assets/map-layers.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../assets/app.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '');
-function harness(storageFails = false, withMap = false) {
+function harness(storageFails = false, withMap = false, options = {}) {
   class Element {
     constructor() { this.children = []; this.events = {}; this.value = ''; this.textContent = ''; this.hidden = false; this.checked = false; this.classList = { add() {}, toggle() {} }; }
     append(...children) { for (const child of children) this.children.push(...(child?.fragment ? child.children : [child])); }
@@ -18,11 +19,19 @@ function harness(storageFails = false, withMap = false) {
     close() { this.open = false; }
   }
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(([,id]) => [id, new Element()]));
-  const stored = new Map();
+  const stored = options.stored || new Map();
+  const windowEvents = {};
+  const clock = options.clock || { now: 100000 };
+  class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [clock.now])); } static now() { return clock.now; } }
+  let watchCalls = 0, watchError;
+
   let positionCallback, locateCallback, locateError, timer, uuid = 0;
-  const map = { views: [], setView(center, zoom) { this.views.push({ center, zoom }); return this; }, getZoom: () => 14, on() {}, removeLayer() {}, invalidateSize() {} };
-  const layer = () => ({ addTo() { return this; }, clearLayers() {} });
-  const L = withMap ? { map: () => map, control: { zoom: layer }, tileLayer: layer, featureGroup: layer, circleMarker: layer, circle: layer } : undefined;
+  const tileLayers = [];
+  const removedLayers = [];
+  const map = { events: {}, pixelScale: 100000, latLngToContainerPoint([lat, lon]) { return { lat, lon, distanceTo: other => Math.hypot(lat - other.lat, lon - other.lon) * this.pixelScale }; }, fitBounds() {}, views: [], setView(center, zoom) { this.views.push({ center, zoom }); return this; }, getZoom: () => 14, on(name, callback) { this.events[name] = callback; }, removeLayer(layer) { removedLayers.push(layer); }, invalidateSize() {} };
+  const groups = [];
+  const layer = (kind, options) => ({ kind, options, children: [], addTo(parent) { parent?.children?.push(this); return this; }, clearLayers() { this.children = []; }, getBounds() { return {}; } });
+  const L = withMap ? { map: () => map, control: { zoom: layer }, tileLayer: (url, options) => { const tile = { url, options, events: {}, on(name, fn) { this.events[name] = fn; return this; }, addTo() { return this; } }; tileLayers.push(tile); return tile; }, featureGroup: () => { const group = layer(); groups.push(group); return group; }, polyline: () => layer('line'), divIcon: options => options, marker: (position, options) => layer('label', options), circleMarker: (position, options) => layer('dot', options), circle: layer } : undefined;
   const document = {
     getElementById: id => { assert.ok(elements[id], `Missing DOM id ${id}`); return elements[id]; },
     createElement: () => new Element(),
@@ -34,17 +43,18 @@ function harness(storageFails = false, withMap = false) {
   const localStorage = {
     getItem: key => { if (storageFails) throw new Error('Blocked'); return stored.get(key) || null; },
     setItem: (key, value) => { if (storageFails) throw new Error('Blocked'); stored.set(key, value); },
+    removeItem: key => { if (storageFails) throw new Error('Blocked'); stored.delete(key); },
   };
   vm.runInNewContext(source, {
-    ...track, ...ui, document, localStorage,
-    window: { isSecureContext: true, addEventListener() {}, L }, L,
+    ...track, ...ui, mapLayers, document, localStorage,
+    window: { isSecureContext: true, addEventListener(name, callback) { windowEvents[name] = callback; }, L }, L,
     ResizeObserver: class { observe() {} },
-    navigator: { geolocation: { getCurrentPosition(callback, error) { locateCallback = callback; locateError = error; }, watchPosition(callback) { positionCallback = callback; return 1; }, clearWatch() {} } },
+    navigator: { geolocation: { getCurrentPosition(callback, error) { locateCallback = callback; locateError = error; }, watchPosition(callback, error) { watchCalls++; positionCallback = callback; watchError = error; return 1; }, clearWatch() {} } },
     crypto: { randomUUID: () => `trip-${++uuid}` },
-    setInterval: callback => { timer = callback; }, setTimeout, Date, URL, Blob,
+    setInterval: callback => { timer = callback; }, setTimeout, Date: ClockDate, URL, Blob,
     confirm: () => true, location: { href: 'https://example.test/trail-trace/', hostname: 'example.test', protocol: 'https:' },
   });
-  return { elements, stored, map, locate: (lat, lon) => locateCallback({ coords: { latitude: lat, longitude: lon, accuracy: 15 } }), locateError: code => locateError({ code }), tick: () => timer(), position: (time, lat = 0, accuracy = 10) => positionCallback({ timestamp: time, coords: { latitude: lat, longitude: 0, accuracy, altitude: null } }) };
+  return { elements, stored, map, groups, tileLayers, removedLayers, clock, windowEvents, get watchCalls() { return watchCalls; }, watchError: code => watchError({ code }), locate: (lat, lon) => locateCallback({ coords: { latitude: lat, longitude: lon, accuracy: 15 } }), locateError: code => locateError({ code }), tick: () => timer(), position: (time, lat = 0, accuracy = 10) => positionCallback({ timestamp: time, coords: { latitude: lat, longitude: 0, accuracy, altitude: null } }) };
 }
 
 test('start and stop toggle one button and continue the same trip without joining stopped segments', () => {
@@ -62,10 +72,11 @@ test('start and stop toggle one button and continue the same trip without joinin
   assert.equal(e.record.textContent, 'Stop Recording');
   h.position(4000, 30); e.record.onclick();
   const saved = JSON.parse(h.stored.get('trailtrace.v1'));
-  assert.equal(saved.trips[0].segments.length, 2);
-  assert.equal(saved.trips[0].segments[1].length, 1);
+  assert.equal(saved.current.segments.length, 2);
+  assert.equal(saved.current.segments[1].length, 1);
   assert.equal(e.state.textContent, 'Stopped');
-  assert.equal(saved.trips.length, 1);
+  assert.equal(saved.mode, 'stopped');
+  assert.equal(saved.trips, undefined);
   assert.equal(e.coordinates.children.length, 3);
   assert.equal(e.export.disabled, false);
 });
@@ -120,12 +131,10 @@ test('reset is disabled initially and while recording, then clears a stopped tri
   assert.equal(e.duration.textContent, '00:00:00');
   assert.equal(e.coordinates.children.length, 0);
   assert.equal(e.export.disabled, true);
-  const saved = JSON.parse(h.stored.get('trailtrace.v1'));
-  assert.equal(saved.trips.length, 1);
-  assert.equal(saved.draft, null);
-  assert.equal(e.trips.children[0].children.length, 1);
+  assert.equal(h.stored.has('trailtrace.v1'), false);
+  assert.equal(e.trips, undefined);
   e.record.onclick(); h.position(2000, 1); e.record.onclick();
-  assert.equal(JSON.parse(h.stored.get('trailtrace.v1')).trips.length, 2);
+  assert.equal(JSON.parse(h.stored.get('trailtrace.v1')).current.segments.flat().length, 1);
   assert.equal(e.coordinates.children.length, 1);
 });
 
@@ -156,26 +165,210 @@ test('a delayed Follow fix does not override a newly started recording', () => {
   assert.equal(h.elements.state.textContent, 'Recording');
 });
 
-test('map styles cycle and wrap without changing the trip or map position', () => {
+test('layer button swaps tile sources and attribution without moving the map or changing the recording', () => {
   const h = harness(false, true), e = h.elements;
   assert.equal(e['map-style-label'], undefined);
-  assert.match(e['map-style'].attributes['aria-label'], /Map style: Standard/);
-  e['map-style'].onclick();
-  assert.equal(e.map.attributes['data-map-style'], 'light');
-  assert.match(e['map-style'].attributes['aria-label'], /Map style: Light/);
-  e['map-style'].onclick();
-  assert.equal(e.map.attributes['data-map-style'], 'dark');
-  for (const style of ['muted', 'warm', 'blueprint', 'standard']) {
+  assert.match(e['map-style'].attributes['aria-label'], /Map layer: Standard/);
+  assert.equal(h.tileLayers.length, 1);
+  for (const id of ['cyclosm', 'humanitarian', 'france', 'germany', 'terrain', 'light', 'dark', 'muted', 'warm', 'blueprint', 'standard']) {
+    const previous = h.tileLayers.at(-1);
     e['map-style'].onclick();
-    assert.equal(e.map.attributes['data-map-style'], style);
+    assert.equal(e.map.attributes['data-map-layer'], id);
+    assert.equal(e['map-appearance'].textContent, mapLayers[id].name.replace(' (Standard colour style)', ''));
+    if (previous.url !== mapLayers[id].url) assert.equal(h.removedLayers.at(-1), previous);
+    else assert.equal(h.tileLayers.at(-1), previous);
+    assert.equal(h.tileLayers.at(-1).url, mapLayers[id].url);
+    assert.equal(h.tileLayers.at(-1).options.attribution, mapLayers[id].attribution);
+    assert.equal(h.tileLayers.at(-1).options.maxNativeZoom, mapLayers[id].maxNativeZoom);
   }
   assert.equal(h.stored.get('trailtrace.mapStyle.v1'), 'standard');
   assert.equal(h.map.views.length, 1);
   assert.equal(e.state.textContent, 'Ready');
   assert.equal(e.coordinates.children.length, 0);
 });
-test('map style still switches when storage is unavailable', () => {
-  const h = harness(true);
+test('map layer still switches when storage is unavailable', () => {
+  const h = harness(true, true);
   h.elements['map-style'].onclick();
-  assert.equal(h.elements.map.attributes['data-map-style'], 'light');
+  assert.equal(h.elements.map.attributes['data-map-layer'], 'cyclosm');
+  assert.equal(h.tileLayers.at(-1).url, mapLayers.cyclosm.url);
+});
+test('unknown preferences fall back to Standard and real layers restore on reload', () => {
+  const stored = new Map([['trailtrace.mapStyle.v1', 'unknown']]);
+  const h = harness(false, true, { stored });
+  assert.equal(h.tileLayers[0].url, mapLayers.standard.url);
+  h.elements['map-style'].onclick();
+  const restored = harness(false, true, { stored });
+  assert.equal(restored.tileLayers.length, 1);
+  assert.equal(restored.tileLayers[0].url, mapLayers.cyclosm.url);
+});
+test('tile failures show a map warning and obsolete layer errors are ignored', () => {
+  const h = harness(false, true), e = h.elements;
+  const oldLayer = h.tileLayers[0];
+  oldLayer.events.tileerror();
+  assert.equal(e['map-layer-status'].hidden, false);
+  assert.match(e['map-layer-status'].textContent, /Standard tiles could not load/);
+  e['map-style'].onclick();
+  assert.equal(e['map-layer-status'].hidden, true);
+  oldLayer.events.tileerror();
+  assert.equal(e['map-layer-status'].hidden, true);
+  h.tileLayers.at(-1).events.tileerror();
+  assert.match(e['map-layer-status'].textContent, /CyclOSM/);
+});
+
+test('refresh restores stopped coordinates, name and timer without restarting GPS', () => {
+  const h = harness(), e = h.elements;
+  e['trip-name'].value = 'Morning walk'; e['trip-name'].events.input();
+  e.record.onclick(); h.position(1000, -33);
+  h.clock.now += 9000; e.record.onclick();
+  h.clock.now += 120000;
+  const restored = harness(false, false, { stored: h.stored, clock: h.clock });
+  assert.equal(restored.elements.state.textContent, 'Stopped');
+  assert.equal(restored.elements['trip-name'].value, 'Morning walk');
+  assert.equal(restored.elements.duration.textContent, '00:00:09');
+  assert.equal(restored.elements.coordinates.children.length, 1);
+  assert.equal(restored.watchCalls, 0);
+});
+test('refresh resumes a running recording, including the elapsed reload interval', () => {
+  const h = harness(), e = h.elements;
+  e.record.onclick(); h.position(1000, -33);
+  h.clock.now += 9000; h.windowEvents.pagehide();
+  h.clock.now += 3000;
+  const restored = harness(false, false, { stored: h.stored, clock: h.clock });
+  assert.equal(restored.elements.state.textContent, 'Recording');
+  assert.equal(restored.elements.record.textContent, 'Stop Recording');
+  assert.equal(restored.elements.duration.textContent, '00:00:12');
+  assert.equal(restored.elements.coordinates.children.length, 1);
+  assert.equal(restored.watchCalls, 1);
+  restored.position(14000, -34);
+  const saved = JSON.parse(h.stored.get('trailtrace.v1'));
+  assert.equal(saved.current.segments.length, 2);
+  assert.equal(saved.current.segments[0].length, 1);
+  assert.equal(saved.current.segments[1].length, 1);
+  restored.elements.record.onclick();
+  h.clock.now += 5000;
+  const stopped = harness(false, false, { stored: h.stored, clock: h.clock });
+  assert.equal(stopped.elements.duration.textContent, '00:00:12');
+  assert.equal(stopped.watchCalls, 0);
+});
+test('reset removes all recording data and refresh starts empty', () => {
+  const h = harness();
+  h.elements.record.onclick(); h.position(1000);
+  h.elements.record.onclick(); h.elements['reset-button'].onclick();
+  h.windowEvents.pagehide();
+  assert.equal(h.stored.has('trailtrace.v1'), false);
+  const restored = harness(false, false, { stored: h.stored });
+  assert.equal(restored.elements.state.textContent, 'Ready');
+  assert.equal(restored.elements.coordinates.children.length, 0);
+  assert.equal(restored.elements['trip-name'].value, '');
+  assert.equal(restored.watchCalls, 0);
+});
+test('location denial on automatic resume pauses without losing existing coordinates', () => {
+  const h = harness(); h.elements.record.onclick(); h.position(1000);
+  const restored = harness(false, false, { stored: h.stored });
+  restored.watchError(1);
+  assert.equal(restored.elements.state.textContent, 'Paused');
+  assert.equal(restored.elements.coordinates.children.length, 1);
+  assert.equal(JSON.parse(h.stored.get('trailtrace.v1')).mode, 'paused');
+});
+test('old library migrates its unfinished draft into the single current recording', () => {
+  const track = { id: 'old-draft', name: 'Recovered', elapsed: 5000, segments: [[{ lat: 1, lon: 2, time: 1000 }]] };
+  const stored = new Map([['trailtrace.v1', JSON.stringify({ draft: track, trips: [{ ...track, id: 'older' }] })]]);
+  const h = harness(false, false, { stored });
+  assert.equal(h.elements['trip-name'].value, 'Recovered');
+  assert.equal(h.elements.state.textContent, 'Stopped');
+  assert.equal(h.elements.coordinates.children.length, 1);
+  const migrated = JSON.parse(stored.get('trailtrace.v1'));
+  assert.equal(migrated.version, 2);
+  assert.equal(migrated.current.id, 'old-draft');
+  assert.equal(migrated.trips, undefined);
+});
+
+test('colour styles restore and cycle without reloading Standard tiles', () => {
+  const stored = new Map([['trailtrace.mapStyle.v1', 'light']]);
+  const h = harness(false, true, { stored });
+  assert.equal(h.elements.map.attributes['data-map-layer'], 'light');
+  assert.equal(h.tileLayers[0].url, mapLayers.standard.url);
+  for (const id of ['dark', 'muted', 'warm', 'blueprint', 'standard']) {
+    h.elements['map-style'].onclick();
+    assert.equal(h.elements.map.attributes['data-map-layer'], id);
+    assert.equal(h.tileLayers.length, 1);
+    assert.equal(h.removedLayers.length, 0);
+  }
+});
+
+test('photo button requires points and becomes disabled again after reset', async () => {
+  const h = harness(), e = h.elements;
+  assert.equal(e['save-photo'].disabled, true);
+  await e['save-photo'].onclick();
+  e.record.onclick();
+  assert.equal(e['save-photo'].disabled, true);
+  h.position(1000);
+  assert.equal(e['save-photo'].disabled, false);
+  await e['save-photo'].onclick();
+  assert.match(e.status.textContent, /map is unavailable/i);
+  e.record.onclick();
+  assert.equal(e['save-photo'].disabled, false);
+  e['reset-button'].onclick();
+  assert.equal(e['save-photo'].disabled, true);
+});
+
+test('route endpoints switch between a dot and S/E labels, including zoom changes and reset', () => {
+  const h = harness(false, true), e = h.elements;
+  e.record.onclick();
+  h.position(1000, 0);
+  const endpoints = h.groups[1];
+  assert.deepEqual(endpoints.children.map(child => child.kind), ['dot']);
+  h.position(2000, .001);
+  assert.deepEqual(endpoints.children.map(child => child.kind), ['label', 'label']);
+  assert.match(endpoints.children[0].options.icon.html, />S<\/text>/);
+  assert.match(endpoints.children[1].options.icon.html, />E<\/text>/);
+  h.map.pixelScale = 1000;
+  h.map.events.zoomend();
+  assert.deepEqual(endpoints.children.map(child => child.kind), ['dot']);
+  h.map.pixelScale = 100000;
+  h.map.events.zoomend();
+  assert.equal(endpoints.children.length, 2);
+  // A loop returning within 15 metres collapses even when zoomed far in.
+  h.map.pixelScale = 10000000;
+  h.position(3000, .00005);
+  assert.deepEqual(endpoints.children.map(child => child.kind), ['dot']);
+  e.record.onclick();
+  e['reset-button'].onclick();
+  assert.equal(endpoints.children.length, 0);
+});
+
+test('the two stationary points from the reported recording restore as a single dot', () => {
+  const current = { id: 'stationary', name: 'My Trip', elapsed: 8000, segments: [[
+    { lat: -33.770716, lon: 151.076959, time: 1000, accuracy: 40 },
+    { lat: -33.770762, lon: 151.077026, time: 1500, accuracy: 35 },
+  ]] };
+  const stored = new Map([['trailtrace.v1', JSON.stringify({ version: 2, current, mode: 'stopped' })]]);
+  const h = harness(false, true, { stored });
+  assert.deepEqual(h.groups[1].children.map(child => child.kind), ['dot']);
+  assert.equal(h.elements.coordinates.children.length, 2);
+});
+
+test('boot and pagehide on an empty tab do not wipe saved recording data', () => {
+  const current = { id: 'boot-check', name: 'Walk', elapsed: 4000, segments: [[{ lat: -33.862, lon: 151.216, time: 1000, accuracy: 15 }]] };
+  const raw = JSON.stringify({ version: 2, current, mode: 'recording', savedAt: 100000, follow: true, nameInput: 'Walk' });
+  const stored = new Map([['trailtrace.v1', raw]]);
+  const origSetItem = Map.prototype.set;
+  const writes = [];
+  stored.set = function (k, v) { if (k === 'trailtrace.v1') writes.push(JSON.parse(v).mode); return origSetItem.call(this, k, v); };
+  const h = harness(false, false, { stored });
+  assert.deepEqual(writes, ['recording']);
+  assert.equal(h.elements.state.textContent, 'Recording');
+  assert.equal(h.elements.coordinates.children.length, 1);
+
+  const empty = harness();
+  empty.stored.set('trailtrace.v1', raw);
+  empty.windowEvents.pagehide();
+  assert.equal(empty.stored.get('trailtrace.v1'), raw);
+  empty.elements.follow.onclick();
+  assert.equal(empty.stored.get('trailtrace.v1'), raw);
+
+  const corrupt = new Map([['trailtrace.v1', '{not json']]);
+  const bad = harness(false, false, { stored: corrupt });
+  bad.windowEvents.pagehide();
+  assert.equal(corrupt.get('trailtrace.v1'), '{not json');
 });

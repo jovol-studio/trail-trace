@@ -19,3 +19,9 @@ export function coordinateRows(track) {
     accuracy: Number.isFinite(p.accuracy) ? `±${Math.round(p.accuracy)} m` : 'Not recorded',
   })));
 }
+
+export function exportFilename(extension, date = new Date()) {
+  const stamp = [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((value, index) => String(value).padStart(index === 0 ? 4 : 2, '0')).join('');
+  return `${stamp}-TrailTrace.${extension}`;
+}

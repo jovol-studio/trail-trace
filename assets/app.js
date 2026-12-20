@@ -1,16 +1,20 @@
-import { distance, validPoint, toGPX } from './track.mjs';
-import { defaultSettings, normalizeSettings, formatDistance, coordinateRows } from './ui.mjs';
+import { distance, distanceBetween, validPoint, toGPX } from './track.mjs';
+import { mapLayers } from './map-layers.mjs';
+import { captureMapPhoto } from './map-photo.mjs';
+import { defaultSettings, normalizeSettings, formatDistance, coordinateRows, exportFilename } from './ui.mjs';
 
 const $ = id => document.getElementById(id);
 const key = 'trailtrace.v1';
-let trips = [], current = null, mode = 'ready', watch = null, started = 0, follow = false, wakeLock;
-let map, route, marker, accuracyCircle;
-let recordingSession = 0, locationRequest = 0;
+let current = null, mode = 'ready', watch = null, started = 0, follow = false, wakeLock;
+let map, route, endpoints, marker, accuracyCircle, baseLayer, baseLayerUrl;
+let recordingSession = 0, locationRequest = 0, importRequest = 0;
+let resumeOnLoad = false, migratedLegacy = false;
+let savingPhoto = false;
 let settings = { ...defaultSettings };
 try { settings = normalizeSettings(JSON.parse(localStorage.getItem('trailtrace.settings.v1') || '{}')); } catch {}
 let coordinatePage = 0, coordinateSignature = '', coordinateData = [];
 const pageSize = 50;
-const mapStyles = ['standard', 'light', 'dark', 'muted', 'warm', 'blueprint'];
+const mapStyles = Object.keys(mapLayers);
 let mapStyle = 'standard';
 try {
   const storedStyle = localStorage.getItem('trailtrace.mapStyle.v1');
@@ -24,28 +28,69 @@ const isTrack = t => t && typeof t.id === 'string' && typeof t.name === 'string'
 
 try {
   const stored = JSON.parse(localStorage.getItem(key) || '{}');
-  trips = Array.isArray(stored.trips) ? stored.trips.filter(isTrack) : [];
-  if (isTrack(stored.draft)) { current = stored.draft; mode = 'paused'; $('trip-name').value = current.name; message('Your unfinished trip was recovered. Resume when you’re ready.'); }
+  if (stored?.version === 2) {
+    if (isTrack(stored.current)) {
+      current = stored.current;
+      mode = stored.mode === 'paused' ? 'paused' : 'stopped';
+      resumeOnLoad = stored.mode === 'recording';
+      if (resumeOnLoad && Number.isFinite(stored.savedAt)) current.elapsed += Math.max(0, Date.now() - stored.savedAt);
+    }
+    follow = stored.follow === true;
+    $('trip-name').value = typeof stored.nameInput === 'string' ? stored.nameInput : current?.name || '';
+  } else {
+    // Migrate the old library to one current recording, preferring its unfinished draft.
+    current = isTrack(stored?.draft) ? stored.draft : (Array.isArray(stored?.trips) ? stored.trips.find(isTrack) : null) || null;
+    migratedLegacy = Boolean(current);
+    mode = current ? 'stopped' : 'ready';
+    $('trip-name').value = current?.name || '';
+  }
+  if (current) {
+    const lastPoint = current.segments.flat().at(-1);
+    $('accuracy').textContent = Number.isFinite(lastPoint?.accuracy) ? `±${Math.round(lastPoint.accuracy)} m accuracy` : 'No accuracy data';
+    message(resumeOnLoad ? 'Restoring recording…' : 'Previous recording restored.');
+  }
 } catch { /* Continue in memory when browser storage is unavailable. */ }
 
 if (window.L) {
-  map = L.map('map', { zoomControl: false }).setView([-33.862, 151.216], 14);
+  map = L.map('map', { zoomControl: false, maxZoom: 20 }).setView([-33.862, 151.216], 14);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
   route = L.featureGroup().addTo(map);
+  endpoints = L.featureGroup().addTo(map);
   map.on('dragstart', () => setFollow(false));
+  map.on('zoomend', drawEndpoints);
 } else {
   $('map').classList.add('map-failure');
   $('map').textContent = 'The map could not load. Check your connection and reload. GPS recording and GPX export are still available.';
 }
 
 function applyMapStyle() {
-  const label = mapStyle[0].toUpperCase() + mapStyle.slice(1);
-  const next = mapStyles[(mapStyles.indexOf(mapStyle) + 1) % mapStyles.length];
-  const nextLabel = next[0].toUpperCase() + next.slice(1);
-  $('map').setAttribute('data-map-style', mapStyle);
-  $('map-style').setAttribute('aria-label', `Map style: ${label}. Switch to ${nextLabel}`);
-  $('map-style').setAttribute('title', `Map style: ${label}. Switch to ${nextLabel}`);
+  const definition = mapLayers[mapStyle];
+  $('map-appearance').textContent = definition.name.replace(' (Standard colour style)', '');
+  $('map-appearance').setAttribute('title', `Map appearance: ${definition.name}`);
+  const next = mapLayers[mapStyles[(mapStyles.indexOf(mapStyle) + 1) % mapStyles.length]];
+  $('map').setAttribute('data-map-layer', mapStyle);
+  $('map-style').setAttribute('aria-label', `Map layer: ${definition.name}. Switch to ${next.name}`);
+  $('map-style').setAttribute('title', `Map layer: ${definition.name}. Switch to ${next.name}`);
+  if (map && baseLayer && baseLayerUrl === definition.url) return;
+  $('map-layer-status').hidden = true;
+  $('map-layer-status').textContent = '';
+  if (!map) return;
+  if (baseLayer) map.removeLayer(baseLayer);
+  const layer = L.tileLayer(definition.url, {
+    maxZoom: 20,
+    maxNativeZoom: definition.maxNativeZoom,
+    attribution: definition.attribution,
+    subdomains: 'abc',
+    keepBuffer: 1,
+  });
+  baseLayer = layer;
+  baseLayerUrl = definition.url;
+  layer.on('tileerror', () => {
+    if (baseLayer !== layer) return;
+    $('map-layer-status').textContent = `${mapLayers[mapStyle].name} tiles could not load. Check your connection or try another layer.`;
+    $('map-layer-status').hidden = false;
+  });
+  layer.addTo(map);
 }
 $('map-style').onclick = () => {
   mapStyle = mapStyles[(mapStyles.indexOf(mapStyle) + 1) % mapStyles.length];
@@ -54,10 +99,15 @@ $('map-style').onclick = () => {
 };
 applyMapStyle();
 
+function clearStorage() {
+  try { localStorage.removeItem(key); } catch { /* Continue in memory when browser storage is unavailable. */ }
+}
 function persist() {
   try {
-    const draft = ['recording', 'paused'].includes(mode) ? { ...current, elapsed: elapsed() } : null;
-    localStorage.setItem(key, JSON.stringify({ trips, draft }));
+    if (!current && !$('trip-name').value.trim()) return;
+    const now = Date.now();
+    const snapshot = current ? { ...current, elapsed: current.elapsed + (mode === 'recording' ? Math.max(0, now - started) : 0) } : null;
+    localStorage.setItem(key, JSON.stringify({ version: 2, current: snapshot, mode, savedAt: now, follow, nameInput: $('trip-name').value }));
   } catch { /* Continue in memory when browser storage is unavailable. */ }
 }
 function fresh() {
@@ -67,12 +117,13 @@ function fresh() {
 }
 function render() {
   $('reset-button').disabled = mode === 'recording' || !current;
-  $('state').textContent = ({ ready: 'Ready', recording: 'Recording', paused: 'Paused', saved: 'Stopped' })[mode];
+  $('state').textContent = ({ ready: 'Ready', recording: 'Recording', paused: 'Paused', stopped: 'Stopped' })[mode];
   $('state').classList.toggle('live', mode === 'recording');
   $('record').textContent = mode === 'recording' ? 'Stop Recording' : 'Start Recording';
   $('record').classList.toggle('is-recording', mode === 'recording');
   $('import-button').disabled = mode === 'recording';
   $('export').disabled = !count(current);
+  $('save-photo').disabled = !count(current) || savingPhoto;
   const [amount, unit] = formatDistance(distance(current?.segments || []), settings.units).split(' ');
   $('distance').replaceChildren(document.createTextNode(amount + ' '));
   const unitLabel = document.createElement('small'); unitLabel.textContent = unit; $('distance').append(unitLabel);
@@ -90,10 +141,8 @@ function draw(fit = false) {
   }
   const points = current?.segments.flat() || [];
   if (points.length) {
-    const first = points[0], last = points.at(-1);
-    L.circleMarker([first.lat, first.lon], { radius: 6, color: '#fff', weight: 3, fillColor: '#ed8737', fillOpacity: 1 }).addTo(route);
-    if (marker) map.removeLayer(marker);
-    marker = L.circleMarker([last.lat, last.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#149cdb', fillOpacity: 1 }).addTo(map);
+    const last = points.at(-1);
+    if (marker) { map.removeLayer(marker); marker = null; }
     if (accuracyCircle) map.removeLayer(accuracyCircle);
     if (Number.isFinite(last.accuracy)) accuracyCircle = L.circle([last.lat, last.lon], { radius: last.accuracy, stroke: false, fillColor: '#149cdb', fillOpacity: .12 }).addTo(map);
     if (fit) map.fitBounds(route.getBounds(), { padding: [35, 60], maxZoom: 16 });
@@ -102,8 +151,30 @@ function draw(fit = false) {
     if (marker) { map.removeLayer(marker); marker = null; }
     if (accuracyCircle) { map.removeLayer(accuracyCircle); accuracyCircle = null; }
   }
+  drawEndpoints();
 }
-function setFollow(value) { locationRequest++; follow = value; $('follow').setAttribute('title', `Follow location: ${value ? 'on' : 'off'}`); $('follow').setAttribute('aria-pressed', String(value)); }
+function drawEndpoints() {
+  if (!map || !endpoints) return;
+  endpoints.clearLayers();
+  const points = current?.segments.flat() || [];
+  if (!points.length) return;
+  const first = points[0], last = points.at(-1);
+  const start = [first.lat, first.lon], end = [last.lat, last.lon];
+  const gap = map.latLngToContainerPoint(start).distanceTo(map.latLngToContainerPoint(end));
+  // Collapse nearby locations or visually overlapping labels into one dot.
+  if (distanceBetween(first, last) <= 15 || gap <= 36) {
+    L.circleMarker(end, { radius: 7, color: '#fff', weight: 3, fillColor: '#149cdb', fillOpacity: 1 }).addTo(endpoints);
+    return;
+  }
+  for (const [position, label, color, title] of [[start, 'S', '#ed8737', 'Start of route'], [end, 'E', '#149cdb', 'End of route']]) {
+    const icon = L.divIcon({
+      className: 'route-endpoint', iconSize: [32, 32], iconAnchor: [16, 16],
+      html: `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="${color}" stroke="#fff" stroke-width="3"/><text x="16" y="21" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#fff" stroke="none">${label}</text></svg>`,
+    });
+    L.marker(position, { icon, title, keyboard: false, interactive: false }).addTo(endpoints);
+  }
+}
+function setFollow(value, save = true) { locationRequest++; follow = value; $('follow').setAttribute('title', `Follow location: ${value ? 'on' : 'off'}`); $('follow').setAttribute('aria-pressed', String(value)); if (save) persist(); }
 async function keepAwake() {
   if (!settings.keepAwake) { $('wake-status').textContent = 'Screen wake lock is off.'; return; }
   if (!('wakeLock' in navigator)) { $('wake-status').textContent = 'Screen wake lock is not supported by this browser.'; return; }
@@ -128,14 +199,18 @@ function pause() {
   message('Recording paused. Resume to add a new section of your route.');
   persist(); render();
 }
-function start() {
-  if (!window.isSecureContext) return message('Location access requires HTTPS or localhost. Open TrailTrace on a secure address.');
-  if (!navigator.geolocation) return message('This browser does not support location access. You can still import GPX tracks.');
+function start(restoring = false) {
+  if (!window.isSecureContext || !navigator.geolocation) {
+    if (restoring) { mode = 'paused'; persist(); render(); }
+    return message(!window.isSecureContext ? 'Location access requires HTTPS or localhost.' : 'This browser does not support location access.');
+  }
+  importRequest++;
   if (!current) current = fresh();
+  current.segments = current.segments.filter(segment => segment.length);
   current.segments.push([]);
-  started = Date.now(); mode = 'recording'; setFollow(true);
+  started = Date.now(); mode = 'recording'; setFollow(restoring ? follow : true, false);
   $('trip-name').value = current.name;
-  message('Finding your position… Allow location access when your browser asks.');
+  message(restoring ? 'Recording resumed. Waiting for your location…' : 'Finding your position… Allow location access when your browser asks.');
   $('accuracy').textContent = 'Finding GPS';
   persist(); render(); draw(); keepAwake();
   const session = ++recordingSession;
@@ -158,19 +233,6 @@ function start() {
     else message(error.code === 2 ? 'Location is unavailable. Waiting for a GPS signal…' : 'GPS is taking longer than expected. Still listening for your location…');
   }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
 }
-function library() {
-  $('trips').replaceChildren();
-  if (!trips.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'No saved trips.'; $('trips').append(p); }
-  for (const trip of trips) {
-    const row = document.createElement('div'); row.className = 'trip';
-    const open = document.createElement('button'); open.className = 'open-trip';
-    const name = document.createElement('strong'); name.textContent = trip.name;
-    const info = document.createElement('small'); info.textContent = `${formatDistance(distance(trip.segments), settings.units)} · ${count(trip)} points`;
-    open.append(name, info);
-    open.onclick = () => { if (busy()) return; current = trip; mode = 'saved'; $('trip-name').value = trip.name; $('accuracy').textContent = 'Saved track'; render(); draw(true); message('Saved trip opened.'); };
-    row.append(open); $('trips').append(row);
-  }
-}
 function busy() {
   if (mode === 'recording') { message('Stop recording before opening another trip.'); return true; }
   return false;
@@ -181,24 +243,27 @@ function stop() {
   pause();
   if (count(current)) {
     current.segments = current.segments.filter(s => s.length);
-    trips = [current, ...trips.filter(trip => trip.id !== current.id)];
   }
-  mode = current ? 'saved' : 'ready';
+  mode = current ? 'stopped' : 'ready';
   message('Recording stopped. Start again to continue, or Reset for a new trip.');
-  persist(); library(); render(); draw(true);
+  persist(); render(); draw(true);
 }
 $('reset-button').onclick = () => {
   if (mode === 'recording' || !current) return;
+  importRequest++;
   if (mode === 'paused') stop();
   current = null; mode = 'ready'; started = 0;
   $('trip-name').value = '';
   $('accuracy').textContent = 'Awaiting GPS';
-  setFollow(false);
-  persist(); render(); draw();
+  setFollow(false, false);
+  clearStorage(); render(); draw();
   message('Ready to record a new trip.');
 };
 $('trip-name').addEventListener('input', () => {
-  if (current) { current.name = $('trip-name').value.trim() || 'Untitled trip'; persist(); render(); library(); }
+  if (current) current.name = $('trip-name').value.trim() || 'Untitled trip';
+  if (!current && !$('trip-name').value.trim()) clearStorage();
+  else persist();
+  render();
 });
 $('fit').onclick = () => draw(true);
 $('follow').onclick = () => {
@@ -228,12 +293,39 @@ $('follow').onclick = () => {
 $('export').onclick = () => {
   if (!count(current)) return;
   const url = URL.createObjectURL(new Blob([toGPX(current)], { type: 'application/gpx+xml' }));
-  const a = document.createElement('a'); a.href = url; a.download = `${current.name.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 80) || 'trail'}.gpx`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const a = document.createElement('a'); a.href = url; a.download = exportFilename('gpx'); a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+$('save-photo').onclick = async () => {
+  if (!count(current) || savingPhoto) return;
+  if (!map) return message('The map is unavailable. Reload it before saving a photo.');
+  const name = current.name;
+  const filename = exportFilename('png');
+  savingPhoto = true;
+  $('save-photo').setAttribute('aria-busy', 'true');
+  render();
+  message('Preparing map photo…');
+  try {
+    const blob = await captureMapPhoto($('map'), name);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    message('Map photo downloaded.');
+  } catch (error) {
+    message(error.name === 'SecurityError' ? 'This map provider blocks photo export. Try Standard or another appearance.' : error.message || 'Could not save the map photo. Try again.');
+  } finally {
+    savingPhoto = false;
+    $('save-photo').setAttribute('aria-busy', 'false');
+    render();
+  }
 };
 $('import').addEventListener('change', async event => {
   const file = event.target.files[0]; event.target.value = '';
   if (!file || busy()) return;
   if (file.size > 10 * 1024 * 1024) return message('Choose a GPX file smaller than 10 MB.');
+  const request = ++importRequest;
   try {
     const doc = new DOMParser().parseFromString(await file.text(), 'application/xml');
     if (doc.querySelector('parsererror') || doc.documentElement.localName !== 'gpx') throw new Error('Invalid GPX');
@@ -248,18 +340,21 @@ $('import').addEventListener('change', async event => {
     let segments = all(doc, 'trkseg').map(s => all(s, 'trkpt').map(readPoint)).filter(s => s.length);
     if (!segments.length) segments = all(doc, 'rte').map(s => all(s, 'rtept').map(readPoint)).filter(s => s.length);
     if (!segments.length) throw new Error('No track points');
-    // Another recording may have started while the file was being read.
-    if (busy()) return;
+    // Ignore file reads superseded by recording, reset, or another import.
+    if (request !== importRequest || busy()) return;
     current = { ...fresh(), name: all(all(doc, 'trk')[0] || all(doc, 'rte')[0] || doc, 'name')[0]?.textContent?.trim().slice(0, 100) || file.name.replace(/\.gpx$/i, ''), segments };
     current.elapsed = segments.reduce((sum, s) => sum + (Number.isFinite(s[0].time) && Number.isFinite(s.at(-1).time) ? Math.max(0, s.at(-1).time - s[0].time) : 0), 0);
-    trips.unshift(current); mode = 'saved'; $('trip-name').value = current.name; $('accuracy').textContent = 'Imported track'; message('GPX imported.'); persist(); library(); render(); draw(true);
-  } catch { message('Could not import this file. Use a valid GPX file containing track or route coordinates.'); }
+    mode = 'stopped'; $('trip-name').value = current.name; $('accuracy').textContent = 'Imported track'; message('GPX imported.'); persist(); render(); draw(true);
+  } catch { if (request === importRequest) message('Could not import this file. Use a valid GPX file containing track or route coordinates.'); }
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); else if (mode === 'recording') persist(); });
-window.addEventListener('pagehide', () => { if (mode === 'recording') persist(); });
+window.addEventListener('pagehide', () => { if (current || $('trip-name').value.trim()) persist(); });
 setInterval(() => { if (mode === 'recording') render(); }, 1000);
 setupDialogs();
-library(); render(); if (current) draw(true);
+setFollow(follow, false);
+render(); if (current) draw(true);
+if (resumeOnLoad) start(true);
+else if (migratedLegacy) persist();
 if (map) new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 
 function renderCoordinates(force = false) {
@@ -316,7 +411,7 @@ function setupDialogs() {
     try { localStorage.setItem('trailtrace.settings.v1', JSON.stringify(settings)); $('settings-status').textContent = 'Settings saved.'; }
     catch { $('settings-status').textContent = 'Settings apply for this session. Browser storage is unavailable.'; }
     if (!settings.keepAwake) wakeLock?.release().catch(() => {});
-    keepAwake(); render(); library();
+    keepAwake(); render();
   });
   $('share-app-button').onclick = async () => {
     const url = new URL('./', location.href).href;
