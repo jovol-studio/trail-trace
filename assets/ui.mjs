@@ -1,8 +1,9 @@
-export const defaultSettings = { units: 'km', maxAccuracy: 100, keepAwake: true };
+export const defaultSettings = { units: 'km', maxAccuracy: 100, recordingInterval: 2, keepAwake: true };
 export function normalizeSettings(value = {}) {
   return {
     units: value?.units === 'mi' ? 'mi' : 'km',
     maxAccuracy: [25, 50, 100, 200].includes(value?.maxAccuracy) ? value.maxAccuracy : 100,
+    recordingInterval: [2, 5, 10, 30, 60].includes(value?.recordingInterval) ? value.recordingInterval : 2,
     keepAwake: typeof value?.keepAwake === 'boolean' ? value.keepAwake : true,
   };
 }
@@ -14,7 +15,7 @@ export function coordinateRows(track) {
   return (track?.segments || []).flatMap((segment, segmentIndex) => segment.map(p => ({
     index: ++index,
     segment: segmentIndex + 1,
-    time: Number.isFinite(p.time) ? new Date(p.time).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hour12: false }) : 'Not recorded',
+    time: Number.isFinite(p.time) ? new Date(p.time).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : 'Not recorded',
     lat: p.lat.toFixed(6), lon: p.lon.toFixed(6),
     accuracy: Number.isFinite(p.accuracy) ? `±${Math.round(p.accuracy)} m` : 'Not recorded',
   })));

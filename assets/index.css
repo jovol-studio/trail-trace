@@ -40,4 +40,34 @@
 .trip-badges{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px}.appearance-badge{font-size:11px;font-weight:400;color:#526b7c;background:#f1f5f8;border-radius:30px;padding:6px 10px}.trip-name-heading>label{flex-shrink:0}
 .route-endpoint{background:none;border:0}
 .route-endpoint svg{display:block;width:32px;height:32px}
-#photo-preview{display:block;width:100%;max-height:55vh;object-fit:contain;border-radius:12px}.photo-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:16px}.photo-actions a{color:#087eae;font-weight:600}
+#photo-preview{display:block;width:100%;max-height:55vh;object-fit:contain;border-radius:12px;margin-top:16px}.photo-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px}.photo-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;border:1px solid var(--border);border-radius:11px;background:#fff;color:#36566c;font-size:13px;font-weight:600;text-decoration:none;touch-action:manipulation}.photo-actions a:hover{background:var(--sky);border-color:#91c9e8}
+
+.dialog-close{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;padding:10px;border:0;border-radius:50%;color:#217dbd;background:transparent;line-height:1;transition:background-color .15s ease}.dialog-close:hover:not(:disabled){background:#e8f3fc}.dialog-close:active{background:#217dbd33}.dialog-close svg{width:24px;height:24px;flex-shrink:0;stroke-width:2}.dialog-close:focus-visible{outline:2px solid #217dbd;outline-offset:3px}@media(prefers-reduced-motion:reduce){.dialog-close{transition:none}}
+
+.settings-controls .setting-field select{appearance:none;-webkit-appearance:none;height:44px;min-width:0;padding:0 40px 0 12px;line-height:normal;background-color:#fff;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%2336566c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:20px;cursor:pointer}
+
+/* Contain the page while retaining native table scrolling and Leaflet gestures. */
+html,body{width:100%;max-width:100%;overscroll-behavior:none;touch-action:pan-x pan-y}
+html{overflow-x:clip;overflow-y:auto}
+body{min-width:0;min-height:100svh;overflow-x:clip}
+#map{touch-action:none}
+.table-scroll{max-width:100%;overscroll-behavior:contain;touch-action:pan-x pan-y}
+.settings-dialog{overscroll-behavior:contain;touch-action:pan-y}
+.settings-dialog::backdrop{touch-action:none}
+@media(max-width:520px){.setting-field input,.setting-field select,#share-app-link{font-size:16px}.app-header{gap:8px}.app-brand{gap:6px;font-size:14px}}
+
+/* Keep the analytics counter visually hidden, matching WeatherSnap. */
+.site-counter {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.site-counter .statcounter {
+  margin: 0 auto;
+}

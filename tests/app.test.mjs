@@ -63,7 +63,7 @@ function harness(storageFails = false, withMap = false, options = {}) {
 test('start and stop toggle one button and continue the same trip without joining stopped segments', () => {
   const h = harness(), e = h.elements;
   e.record.onclick();
-  h.position(1000, 0); h.position(2000, .001);
+  h.position(1000, 0); h.position(6000, .001);
   assert.equal(e.coordinates.children.length, 2);
   assert.equal(e['coordinate-count'].textContent, '2 points');
   e.record.onclick();
@@ -107,7 +107,7 @@ test('recording and export remain usable when storage fails without showing the 
 test('coordinate list paginates recorded points and does not rebuild on timer ticks', () => {
   const h = harness(), e = h.elements;
   e.record.onclick();
-  for (let i = 0; i < 55; i++) h.position(1000 + i * 1000, i / 10000);
+  for (let i = 0; i < 55; i++) h.position(1000 + i * 5000, i / 10000);
   assert.equal(e['coordinate-page'].textContent, '2 / 2');
   assert.equal(e.coordinates.children.length, 5);
   const first = e.coordinates.children[0]; h.tick();
@@ -321,7 +321,7 @@ test('route endpoints switch between a dot and S/E labels, including zoom change
   h.position(1000, 0);
   const endpoints = h.groups[1];
   assert.deepEqual(endpoints.children.map(child => child.kind), ['dot']);
-  h.position(2000, .001);
+  h.position(6000, .001);
   assert.deepEqual(endpoints.children.map(child => child.kind), ['label', 'label']);
   assert.match(endpoints.children[0].options.icon.html, />S<\/text>/);
   assert.match(endpoints.children[1].options.icon.html, />E<\/text>/);
@@ -333,7 +333,7 @@ test('route endpoints switch between a dot and S/E labels, including zoom change
   assert.equal(endpoints.children.length, 2);
   // A loop returning within 15 metres collapses even when zoomed far in.
   h.map.pixelScale = 10000000;
-  h.position(3000, .00005);
+  h.position(11000, .00005);
   assert.deepEqual(endpoints.children.map(child => child.kind), ['dot']);
   e.record.onclick();
   e['reset-button'].onclick();
@@ -413,4 +413,57 @@ test('photo preview offers an explicit PNG download when file sharing is unsuppo
   assert.equal(e['photo-preview'].src, e['photo-download'].href);
   assert.match(e['photo-status'].textContent, /touch and hold/);
   e['photo-dialog'].events.close();
+});
+
+
+test('stationary recording updates the latest timestamp with only two retained points', () => {
+  const h = harness(), e = h.elements;
+  e.record.onclick();
+  h.position(1000); h.position(6000);
+  const oldRow = e.coordinates.children[1];
+  h.position(11000); h.position(16000);
+  assert.equal(e.coordinates.children.length, 2);
+  assert.notEqual(e.coordinates.children[1], oldRow);
+  const points = JSON.parse(h.stored.get('trailtrace.v1')).current.segments[0];
+  assert.deepEqual(points.map(p => p.time), [1000, 16000]);
+  h.position(21000, .001);
+  assert.equal(e.coordinates.children.length, 3);
+});
+
+
+test('recording interval defaults to two seconds, persists changes and accepts the first point immediately', () => {
+  const h = harness(), e = h.elements;
+  assert.equal(e['recording-interval'].value, 2);
+  e['recording-interval'].value = '5'; e['recording-interval'].events.change();
+  e.record.onclick(); h.position(1000);
+  h.position(2000, .001); h.position(5999, .002);
+  assert.equal(e.coordinates.children.length, 1);
+  h.position(6000, .003);
+  assert.equal(e.coordinates.children.length, 2);
+  e['recording-interval'].value = '30'; e['recording-interval'].events.change();
+  h.position(35000, .004);
+  assert.equal(e.coordinates.children.length, 2);
+  h.position(36000, .005);
+  assert.equal(e.coordinates.children.length, 3);
+  assert.equal(JSON.parse(h.stored.get('trailtrace.settings.v1')).recordingInterval, 30);
+  e['recording-interval'].value = '2'; e['recording-interval'].events.change();
+  h.position(37999, .006); assert.equal(e.coordinates.children.length, 3);
+  h.position(38000, .007); assert.equal(e.coordinates.children.length, 4);
+  e.record.onclick(); e.record.onclick(); h.position(39000, .008);
+  assert.equal(e.coordinates.children.length, 5);
+});
+
+
+test('60 second sampling keeps a continuous route while real GPS gaps start a new segment', () => {
+  const h = harness(), e = h.elements;
+  e['recording-interval'].value = '60'; e['recording-interval'].events.change();
+  e.record.onclick(); h.position(1000);
+  for (let time = 3000; time <= 59000; time += 2000) h.position(time, .001);
+  h.position(62000, .002);
+  let track = JSON.parse(h.stored.get('trailtrace.v1')).current;
+  assert.equal(track.segments.length, 1);
+  assert.equal(track.segments[0].length, 2);
+  h.position(123001, .003);
+  track = JSON.parse(h.stored.get('trailtrace.v1')).current;
+  assert.equal(track.segments.length, 2);
 });

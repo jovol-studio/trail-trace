@@ -1,4 +1,4 @@
-import { distance, distanceBetween, validPoint, toGPX } from './track.mjs';
+import { distance, distanceBetween, validPoint, toGPX, appendPoint, compactSegments } from './track.mjs';
 import { mapLayers } from './map-layers.mjs';
 import { captureMapPhoto } from './map-photo.mjs';
 import { defaultSettings, normalizeSettings, formatDistance, coordinateRows, exportFilename } from './ui.mjs';
@@ -46,6 +46,9 @@ try {
     $('trip-name').value = current?.name || '';
   }
   if (current) {
+    const originalCount = count(current);
+    current.segments = compactSegments(current.segments);
+    if (count(current) !== originalCount) migratedLegacy = true;
     const lastPoint = current.segments.flat().at(-1);
     $('accuracy').textContent = Number.isFinite(lastPoint?.accuracy) ? `±${Math.round(lastPoint.accuracy)} m accuracy` : 'No accuracy data';
     message(resumeOnLoad ? 'Restoring recording…' : 'Previous recording restored.');
@@ -179,7 +182,7 @@ function setFollow(value, save = true) { locationRequest++; follow = value; $('f
 async function keepAwake() {
   if (!settings.keepAwake) { $('wake-status').textContent = 'Screen wake lock is off.'; return; }
   if (!('wakeLock' in navigator)) { $('wake-status').textContent = 'Screen wake lock is not supported by this browser.'; return; }
-  if (mode !== 'recording' || document.visibilityState !== 'visible') { $('wake-status').textContent = 'Requested when recording with this page visible.'; return; }
+  if (mode !== 'recording' || document.visibilityState !== 'visible') { $('wake-status').textContent = ''; return; }
   if (wakeLock && !wakeLock.released) return;
   try {
     const lock = await navigator.wakeLock.request('screen');
@@ -215,6 +218,7 @@ function start(restoring = false) {
   $('accuracy').textContent = 'Finding GPS';
   persist(); render(); draw(); keepAwake();
   const session = ++recordingSession;
+  let lastPositionTime = null;
   watch = navigator.geolocation.watchPosition(position => {
     if (mode !== 'recording' || session !== recordingSession) return;
     const { latitude: lat, longitude: lon, accuracy, altitude } = position.coords;
@@ -222,10 +226,13 @@ function start(restoring = false) {
     $('accuracy').textContent = `±${Math.round(accuracy)} m accuracy`;
     if (!Number.isFinite(accuracy) || accuracy > settings.maxAccuracy) return message(`GPS signal is weak. Waiting for accuracy within ${settings.maxAccuracy} m before adding points.`);
     const segment = current.segments.at(-1), previous = segment.at(-1);
-    if (previous && position.timestamp <= previous.time) return;
+    if (lastPositionTime !== null && position.timestamp <= lastPositionTime) return;
+    const interrupted = lastPositionTime !== null && position.timestamp - lastPositionTime > 60000;
+    lastPositionTime = position.timestamp;
+    if (previous && position.timestamp - previous.time < settings.recordingInterval * 1000) return;
     // Start a new segment after suspension; do not draw a made-up connection.
-    if (previous && position.timestamp - previous.time > 60000) current.segments.push([]);
-    current.segments.at(-1).push({ lat, lon, accuracy, altitude, time: position.timestamp });
+    if (previous && interrupted) current.segments.push([]);
+    appendPoint(current.segments.at(-1), { lat, lon, accuracy, altitude, time: position.timestamp });
     message('Recording. Keep this page visible and the screen unlocked.');
     persist(); render(); draw();
   }, error => {
@@ -318,7 +325,7 @@ $('save-photo').onclick = async () => {
     $('photo-share').hidden = !canShare;
     $('photo-share').disabled = false;
     $('photo-status').textContent = canShare
-      ? 'Tap Save to Photos, then choose Save Image in the share sheet.'
+      ? ''
       : 'On iPhone, touch and hold the preview to see image saving options. You can also download the PNG.';
     $('photo-dialog').showModal();
     message('Map photo ready.');
@@ -370,6 +377,7 @@ $('import').addEventListener('change', async event => {
     let segments = all(doc, 'trkseg').map(s => all(s, 'trkpt').map(readPoint)).filter(s => s.length);
     if (!segments.length) segments = all(doc, 'rte').map(s => all(s, 'rtept').map(readPoint)).filter(s => s.length);
     if (!segments.length) throw new Error('No track points');
+    segments = compactSegments(segments);
     // Ignore file reads superseded by recording, reset, or another import.
     if (request !== importRequest || busy()) return;
     current = { ...fresh(), name: all(all(doc, 'trk')[0] || all(doc, 'rte')[0] || doc, 'name')[0]?.textContent?.trim().slice(0, 100) || file.name.replace(/\.gpx$/i, ''), segments };
@@ -388,7 +396,7 @@ else if (migratedLegacy) persist();
 if (map) new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 
 function renderCoordinates(force = false) {
-  const signature = `${current?.id || ''}:${count(current)}`;
+  const signature = `${current?.id || ''}:${count(current)}:${current?.segments.at(-1)?.at(-1)?.time ?? ''}`;
   if (signature !== coordinateSignature) {
     const sameTrack = coordinateSignature.startsWith(`${current?.id}:`);
     const atLastPage = coordinatePage === Math.max(0, Math.ceil(coordinateData.length / pageSize) - 1);
@@ -435,9 +443,10 @@ function setupDialogs() {
   }
   $('distance-units').value = settings.units;
   $('gps-accuracy').value = settings.maxAccuracy;
+  $('recording-interval').value = settings.recordingInterval;
   $('keep-awake').checked = settings.keepAwake;
-  for (const id of ['distance-units', 'gps-accuracy', 'keep-awake']) $(id).addEventListener('change', () => {
-    settings = normalizeSettings({ units: $('distance-units').value, maxAccuracy: Number($('gps-accuracy').value), keepAwake: $('keep-awake').checked });
+  for (const id of ['distance-units', 'gps-accuracy', 'recording-interval', 'keep-awake']) $(id).addEventListener('change', () => {
+    settings = normalizeSettings({ recordingInterval: Number($('recording-interval').value), units: $('distance-units').value, maxAccuracy: Number($('gps-accuracy').value), keepAwake: $('keep-awake').checked });
     try { localStorage.setItem('trailtrace.settings.v1', JSON.stringify(settings)); $('settings-status').textContent = 'Settings saved.'; }
     catch { $('settings-status').textContent = 'Settings apply for this session. Browser storage is unavailable.'; }
     if (!settings.keepAwake) wakeLock?.release().catch(() => {});

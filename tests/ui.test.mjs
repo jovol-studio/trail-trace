@@ -5,7 +5,7 @@ import { defaultSettings, normalizeSettings, formatDistance, coordinateRows, exp
 test('settings recover safely from invalid stored values', () => {
   assert.deepEqual(normalizeSettings(null), defaultSettings);
   assert.deepEqual(normalizeSettings({ units: 'other', maxAccuracy: -1, keepAwake: 'false' }), defaultSettings);
-  assert.deepEqual(normalizeSettings({ units: 'mi', maxAccuracy: 25, keepAwake: false }), { units: 'mi', maxAccuracy: 25, keepAwake: false });
+  assert.deepEqual(normalizeSettings({ units: 'mi', maxAccuracy: 25, keepAwake: false }), { units: 'mi', maxAccuracy: 25, recordingInterval: 2, keepAwake: false });
 });
 test('distance display converts kilometres and miles', () => {
   assert.equal(formatDistance(1609.344, 'mi'), '1.00 mi');
@@ -29,4 +29,10 @@ test('exports use a zero-padded local timestamp and app name for both formats', 
   assert.equal(exportFilename('png', date), '20261221102345-TrailTrace.png');
   assert.equal(exportFilename('gpx', date), '20261221102345-TrailTrace.gpx');
   assert.equal(exportFilename('png', new Date(2026, 0, 2, 3, 4, 5)), '20260102030405-TrailTrace.png');
+});
+
+
+test('all five recording intervals are supported with a two second fallback', () => {
+  for (const recordingInterval of [2, 5, 10, 30, 60]) assert.equal(normalizeSettings({ recordingInterval }).recordingInterval, recordingInterval);
+  assert.equal(normalizeSettings({ recordingInterval: 15 }).recordingInterval, 2);
 });
