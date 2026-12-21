@@ -22,6 +22,36 @@ $('theme-button').onclick = () => {
   applyTheme();
   try { localStorage.setItem('trailtrace.theme.v1', nightMode ? 'night' : 'day'); } catch {}
 };
+const routeColors = [
+  { name: 'Red', color: '#EA4335' }, { name: 'Orange', color: '#FB8C00' },
+  { name: 'Yellow', color: '#FBBC04' }, { name: 'Green', color: '#34A853' },
+  { name: 'Blue', color: '#4285F4' }, { name: 'Indigo', color: '#3F51B5' },
+  { name: 'Violet', color: '#9C27B0' }, { name: 'Brown', color: '#795548' },
+  { name: 'White', color: '#FFFFFF', outline: '#263238' },
+  { name: 'Black', color: '#202124', outline: '#FFFFFF' },
+];
+let routeColorIndex = 1;
+try {
+  const saved = localStorage.getItem('trailtrace.routeColor.v1');
+  const index = routeColors.findIndex(entry => entry.name === saved);
+  if (index >= 0) routeColorIndex = index;
+} catch {}
+function updateRouteColorButton() {
+  const selected = routeColors[routeColorIndex];
+  const next = routeColors[(routeColorIndex + 1) % routeColors.length];
+  $('route-color-swatch').setAttribute('stroke', selected.color);
+  $('route-color-outline').setAttribute('stroke', selected.outline || '#FFFFFF');
+  const label = `Route colour: ${selected.name}. Switch to ${next.name}`;
+  $('route-color-button').setAttribute('aria-label', label);
+  $('route-color-button').setAttribute('title', label);
+}
+updateRouteColorButton();
+$('route-color-button').onclick = () => {
+  routeColorIndex = (routeColorIndex + 1) % routeColors.length;
+  updateRouteColorButton();
+  drawRoute();
+  try { localStorage.setItem('trailtrace.routeColor.v1', routeColors[routeColorIndex].name); } catch {}
+};
 const key = 'trailtrace.v1';
 let current = null, mode = 'ready', watch = null, started = 0, follow = false, wakeLock;
 let map, route, endpoints, marker, accuracyCircle, baseLayer, baseLayerUrl;
@@ -154,13 +184,21 @@ function render() {
   $('duration').textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
   renderCoordinates();
 }
+function drawRoute() {
+  if (!map) return;
+  route.clearLayers();
+  const selected = routeColors[routeColorIndex];
+  for (const segment of current?.segments || []) {
+    if (!segment.length) continue;
+    const points = segment.map(p => [p.lat, p.lon]);
+    L.polyline(points, { color: selected.outline || '#FFFFFF', weight: 8, opacity: 1 }).addTo(route);
+    L.polyline(points, { color: selected.color, weight: 5, opacity: 1 }).addTo(route);
+  }
+}
 function draw(fit = false) {
   locationRequest++;
   if (!map) return;
-  route.clearLayers();
-  for (const segment of current?.segments || []) {
-    if (segment.length) L.polyline(segment.map(p => [p.lat, p.lon]), { color: '#ed8737', weight: 5, opacity: .9 }).addTo(route);
-  }
+  drawRoute();
   const points = current?.segments.flat() || [];
   if (points.length) {
     const last = points.at(-1);
@@ -339,7 +377,12 @@ $('save-photo').onclick = async () => {
   $('photo-status').textContent = '';
   $('photo-dialog').showModal();
   try {
-    const blob = await captureMapPhoto($('map'), name, { map, layer: baseLayer, signal: controller.signal });
+    let routeBottom = -Infinity;
+    for (const segment of current.segments) for (const point of segment) {
+      const y = map.latLngToContainerPoint([point.lat, point.lon]).y;
+      if (Number.isFinite(y)) routeBottom = Math.max(routeBottom, y);
+    }
+    const blob = await captureMapPhoto($('map'), name, { map, layer: baseLayer, signal: controller.signal, routeBottom });
     if (controller.signal.aborted || photoController !== controller || !$('photo-dialog').open) return;
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     photoFile = new File([blob], filename, { type: 'image/png' });
@@ -410,7 +453,9 @@ $('import').addEventListener('change', async event => {
     const readPoint = node => {
       const lat = node.getAttribute('lat'), lon = node.getAttribute('lon');
       if (!lat?.trim() || !lon?.trim()) throw new Error('Missing coordinates');
-      const p = { lat: Number(lat), lon: Number(lon), accuracy: readGPXAccuracy(node), time: Date.parse(all(node, 'time')[0]?.textContent), altitude: all(node, 'ele')[0] ? Number(all(node, 'ele')[0].textContent) : null };
+      const elevation = all(node, 'ele')[0]?.textContent?.trim();
+      const altitude = elevation ? Number(elevation) : NaN;
+      const p = { lat: Number(lat), lon: Number(lon), accuracy: readGPXAccuracy(node), time: Date.parse(all(node, 'time')[0]?.textContent), altitude: Number.isFinite(altitude) ? altitude : null };
       if (!validPoint(p)) throw new Error('Invalid coordinates');
       return p;
     };
@@ -460,7 +505,7 @@ function renderCoordinates(force = false) {
   for (const point of coordinateData.slice(coordinatePage * pageSize, (coordinatePage + 1) * pageSize)) {
     const row = document.createElement('tr');
     row.title = `Route segment ${point.segment}`;
-    for (const value of [point.index, point.time, point.lat, point.lon, point.accuracy]) {
+    for (const value of [point.index, point.time, point.lat, point.lon, point.altitude, point.accuracy]) {
       const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
     }
     fragment.append(row);
@@ -471,7 +516,9 @@ $('coordinates-prev').onclick = () => { coordinatePage--; renderCoordinates(true
 $('coordinates-next').onclick = () => { coordinatePage++; renderCoordinates(true); };
 
 function setupDialogs() {
-  $('about-button').onclick = () => $('about-dialog').showModal();
+  let shareResetTimer;
+  const resetShareLabel = () => { clearTimeout(shareResetTimer); $('share-app-label').textContent = 'Share this app'; };
+  $('about-button').onclick = () => { resetShareLabel(); $('share-app-status').textContent = ''; $('share-app-link').hidden = true; $('about-dialog').showModal(); };
   $('settings-button').onclick = () => { $('settings-dialog').showModal(); keepAwake(); };
   for (const dialog of document.querySelectorAll('dialog')) {
     let startedOutside = false;
@@ -493,22 +540,36 @@ function setupDialogs() {
     keepAwake(); render();
   });
   $('share-app-button').onclick = async () => {
-    const url = new URL('./', location.href).href;
-    const host = location.hostname;
+    const button = $('share-app-button');
+    if (button.disabled) return;
+    const url = location.href;
+    resetShareLabel();
+    button.disabled = true;
+    $('share-app-label').textContent = 'Sharing…';
     $('share-app-status').textContent = '';
     $('share-app-link').hidden = true;
-    if (!['http:', 'https:'].includes(location.protocol) || host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
-      $('share-app-status').textContent = 'This is a local preview. Host TrailTrace on an HTTPS address before sharing it with another device.';
-      return;
-    }
     try {
-      if (navigator.share) { await navigator.share({ title: 'TrailTrace', url }); return; }
+      const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (mobile && navigator.share) {
+        try {
+          await navigator.share({ title: 'TrailTrace', url });
+          resetShareLabel();
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') { resetShareLabel(); return; }
+        }
+      }
       await navigator.clipboard.writeText(url);
-      $('share-app-status').textContent = 'App link copied.';
-    } catch (error) {
-      if (error.name === 'AbortError') return;
-      $('share-app-link').value = url; $('share-app-link').hidden = false; $('share-app-link').focus(); $('share-app-link').select();
-      $('share-app-status').textContent = 'Copy this app link to share it.';
+      $('share-app-label').textContent = 'Link Copied';
+      shareResetTimer = setTimeout(resetShareLabel, 1000);
+    } catch {
+      resetShareLabel();
+      $('share-app-link').value = url; $('share-app-link').hidden = false;
+      $('share-app-link').focus(); $('share-app-link').select();
+      $('share-app-status').textContent = 'Please copy the link below.';
+    } finally {
+      button.disabled = false;
     }
   };
 }

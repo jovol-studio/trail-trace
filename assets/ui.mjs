@@ -17,6 +17,7 @@ export function coordinateRows(track) {
     segment: segmentIndex + 1,
     time: Number.isFinite(p.time) ? new Date(p.time).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : 'Not recorded',
     lat: p.lat.toFixed(6), lon: p.lon.toFixed(6),
+    altitude: Number.isFinite(p.altitude) ? `${Math.round(p.altitude)} m` : 'Not recorded',
     accuracy: Number.isFinite(p.accuracy) ? `±${Math.round(p.accuracy)} m` : 'Not recorded',
   })));
 }

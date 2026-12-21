@@ -17,6 +17,8 @@ function harness(storageFails = false, withMap = false, options = {}) {
     addEventListener(name, fn) { this.events[name] = fn; }
     setAttribute(name, value) { (this.attributes ||= {})[name] = value; }
     removeAttribute(name) { delete this[name]; }
+    focus() {}
+    select() {}
     showModal() { this.open = true; }
     close() { this.open = false; }
   }
@@ -33,7 +35,7 @@ function harness(storageFails = false, withMap = false, options = {}) {
   const map = { events: {}, pixelScale: 100000, latLngToContainerPoint([lat, lon]) { return { lat, lon, distanceTo: other => Math.hypot(lat - other.lat, lon - other.lon) * this.pixelScale }; }, fitBounds() {}, views: [], setView(center, zoom) { this.views.push({ center, zoom }); return this; }, getZoom: () => 14, on(name, callback) { this.events[name] = callback; }, removeLayer(layer) { removedLayers.push(layer); }, invalidateSize() {} };
   const groups = [];
   const layer = (kind, options) => ({ kind, options, children: [], addTo(parent) { parent?.children?.push(this); return this; }, clearLayers() { this.children = []; }, getBounds() { return {}; } });
-  const L = withMap ? { map: () => map, control: { zoom: layer }, tileLayer: (url, options) => { const tile = { url, options, events: {}, on(name, fn) { this.events[name] = fn; return this; }, addTo() { return this; } }; tileLayers.push(tile); return tile; }, featureGroup: () => { const group = layer(); groups.push(group); return group; }, polyline: () => layer('line'), divIcon: options => options, marker: (position, options) => layer('label', options), circleMarker: (position, options) => layer('dot', options), circle: layer } : undefined;
+  const L = withMap ? { map: () => map, control: { zoom: layer }, tileLayer: (url, options) => { const tile = { url, options, events: {}, on(name, fn) { this.events[name] = fn; return this; }, addTo() { return this; } }; tileLayers.push(tile); return tile; }, featureGroup: () => { const group = layer(); groups.push(group); return group; }, polyline: (points, options) => layer('line', options), divIcon: options => options, marker: (position, options) => layer('label', options), circleMarker: (position, options) => layer('dot', options), circle: layer } : undefined;
   const document = {
     documentElement: new Element(),
     getElementById: id => { assert.ok(elements[id], `Missing DOM id ${id}`); return elements[id]; },
@@ -55,7 +57,7 @@ function harness(storageFails = false, withMap = false, options = {}) {
     ResizeObserver: class { observe() {} },
     navigator: { ...options.navigator, geolocation: { getCurrentPosition(callback, error) { locateCallback = callback; locateError = error; }, watchPosition(callback, error) { watchCalls++; positionCallback = callback; watchError = error; return 1; }, clearWatch() {} } },
     crypto: { randomUUID: () => `trip-${++uuid}` },
-    setInterval: callback => { timer = callback; }, setTimeout, Date: ClockDate, URL, Blob,
+    setInterval: callback => { timer = callback; }, setTimeout, clearTimeout, Date: ClockDate, URL, Blob,
     confirm: () => true, location: { href: 'https://example.test/trail-trace/', hostname: 'example.test', protocol: 'https:' },
   });
   return { elements, stored, map, groups, tileLayers, removedLayers, clock, windowEvents, get watchCalls() { return watchCalls; }, watchError: code => watchError({ code }), locate: (lat, lon) => locateCallback({ coords: { latitude: lat, longitude: lon, accuracy: 15 } }), locateError: code => locateError({ code }), tick: () => timer(), position: (time, lat = 0, accuracy = 10) => positionCallback({ timestamp: time, coords: { latitude: lat, longitude: 0, accuracy, altitude: null } }) };
@@ -534,4 +536,49 @@ test('closing photo aborts the export and an older result cannot affect a new ex
   assert.equal(e['photo-loading'].hidden, true);
   assert.equal(e['photo-preview'].hidden, false);
   e['photo-dialog'].events.close();
+});
+
+test('route colours cycle, outline white and black, persist, and leave the map view alone', () => {
+  const h = harness(false, true), e = h.elements;
+  e.record.onclick(); h.position(1000); h.position(4000, .001);
+  const views = h.map.views.length;
+  for (let i = 0; i < 7; i++) e['route-color-button'].onclick();
+  assert.equal(h.stored.get('trailtrace.routeColor.v1'), 'White');
+  assert.deepEqual(h.groups[0].children.map(line => [line.options.color, line.options.weight]), [['#263238', 8], ['#FFFFFF', 5]]);
+  e['route-color-button'].onclick();
+  assert.deepEqual(h.groups[0].children.map(line => line.options.color), ['#FFFFFF', '#202124']);
+  assert.equal(h.map.views.length, views);
+  const restored = harness(false, true, { stored: h.stored });
+  assert.match(restored.elements['route-color-button'].attributes.title, /Black/);
+  e['route-color-button'].onclick(); e['route-color-button'].onclick();
+  assert.equal(h.stored.get('trailtrace.routeColor.v1'), 'Orange');
+});
+
+test('desktop app sharing copies the link and displays Link Copied on the button', async () => {
+  let copied, shared = false;
+  const h = harness(false, false, { navigator: { userAgent: 'Desktop', share: async () => { shared = true; }, clipboard: { writeText: async url => { copied = url; } } } });
+  await h.elements['share-app-button'].onclick();
+  assert.equal(shared, false);
+  assert.equal(copied, 'https://example.test/trail-trace/');
+  assert.equal(h.elements['share-app-label'].textContent, 'Link Copied');
+  assert.equal(h.elements['share-app-button'].disabled, false);
+  h.elements['about-button'].onclick();
+  assert.equal(h.elements['share-app-label'].textContent, 'Share this app');
+});
+
+test('mobile app sharing opens native share and cancellation does not copy', async () => {
+  let shared, copied = false;
+  const h = harness(false, false, { navigator: { userAgent: 'iPhone', share: async data => { shared = data; throw Object.assign(new Error(), { name: 'AbortError' }); }, clipboard: { writeText: async () => { copied = true; } } } });
+  await h.elements['share-app-button'].onclick();
+  assert.equal(shared.title, 'TrailTrace');
+  assert.equal(copied, false);
+  assert.equal(h.elements['share-app-label'].textContent, 'Share this app');
+});
+
+test('clipboard failure exposes a selectable app link', async () => {
+  const h = harness();
+  await h.elements['share-app-button'].onclick();
+  assert.equal(h.elements['share-app-link'].hidden, false);
+  assert.equal(h.elements['share-app-link'].value, 'https://example.test/trail-trace/');
+  assert.equal(h.elements['share-app-status'].textContent, 'Please copy the link below.');
 });

@@ -36,3 +36,9 @@ test('all five recording intervals are supported with a two second fallback', ()
   for (const recordingInterval of [2, 5, 10, 30, 60]) assert.equal(normalizeSettings({ recordingInterval }).recordingInterval, recordingInterval);
   assert.equal(normalizeSettings({ recordingInterval: 15 }).recordingInterval, 2);
 });
+
+
+test('coordinate altitude displays metres including sea level and negative heights without inventing missing values', () => {
+  const rows = coordinateRows({ segments: [[123.6, 0, -15.3, null, undefined, NaN].map(altitude => ({ lat: 1, lon: 2, altitude }))] });
+  assert.deepEqual(rows.map(row => row.altitude), ['124 m', '0 m', '-15 m', 'Not recorded', 'Not recorded', 'Not recorded']);
+});

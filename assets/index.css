@@ -105,3 +105,6 @@ body{min-width:0;min-height:100svh;overflow-x:clip}
 #save-photo[aria-busy="true"]{cursor:progress}
 @keyframes photo-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.photo-spinner{animation:none}}
+
+#route-color-outline{stroke-width:6}#route-color-swatch{stroke-width:3.5}
+@media(max-width:520px){.app-header{height:auto;min-height:64px;flex-wrap:wrap;padding:12px 0;row-gap:10px}.header-actions{margin-left:auto;gap:4px}}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterPixels, captureMapPhoto, extensionTiles } from '../assets/map-photo.mjs';
+import { filterPixels, captureMapPhoto, extensionTiles, bannerOffset } from '../assets/map-photo.mjs';
 
 test('photo filters lighten terrain and preserve alpha', () => {
   const pixels = new Uint8ClampedArray([50, 100, 150, 190]);
@@ -92,4 +92,13 @@ test('extended export requests the bottom strip at the current native tile zoom'
   const scaled = extensionTiles(map, layer, { width: 300, height: 300 }, 95);
   assert.equal(scaled[0].height, 512);
   assert.ok(requests.slice(2).every(coords => coords.z === 2));
+});
+
+
+test('banner moves up into unused map space but stays below route endpoints', () => {
+  assert.equal(bannerOffset(400, 260), 340);
+  assert.equal(bannerOffset(400, 350), 378);
+  assert.equal(bannerOffset(400, 395), 400);
+  assert.equal(bannerOffset(400, undefined), 400);
+  for (const bottom of [260, 350]) assert.ok(bannerOffset(400, bottom) + 10 > bottom + 16);
 });

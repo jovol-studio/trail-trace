@@ -74,6 +74,12 @@ export function extensionTiles(map, layer, bounds, extraHeight) {
   return result;
 }
 
+export function bannerOffset(mapHeight, routeBottom) {
+  // Leave room for the 32px endpoint marker and a gap before the banner.
+  const lift = Number.isFinite(routeBottom) ? Math.min(60, Math.max(0, mapHeight - routeBottom - 28)) : 0;
+  return mapHeight - lift;
+}
+
 export async function captureMapPhoto(element, tripName, source) {
   const signal = source?.signal;
   signal?.throwIfAborted();
@@ -107,7 +113,8 @@ export async function captureMapPhoto(element, tripName, source) {
   }
   if (line) lines.push(line);
   const creditHeight = lines.length * 13 + 8;
-  const extraHeight = 74 + creditHeight;
+  const bannerBase = bannerOffset(bounds.height, source?.routeBottom);
+  const extraHeight = bannerBase + 74 + creditHeight - bounds.height;
   const expanded = source ? extensionTiles(source.map, source.layer, bounds, extraHeight) : [];
   const allTiles = [...tiles, ...expanded];
   const pendingImages = new Map();
@@ -122,7 +129,7 @@ export async function captureMapPhoto(element, tripName, source) {
   ]);
   signal?.throwIfAborted();
   const scale = 4096 / Math.max(bounds.width, bounds.height);
-  canvas.width = Math.round(bounds.width * scale); canvas.height = Math.ceil((bounds.height + 74 + creditHeight) * scale);
+  canvas.width = Math.round(bounds.width * scale); canvas.height = Math.ceil((bounds.height + extraHeight) * scale);
   ctx.scale(scale, scale);
   ctx.fillStyle = background === 'rgba(0, 0, 0, 0)' ? '#e4f1f8' : background;
   ctx.fillRect(0, 0, bounds.width, bounds.height + extraHeight);
@@ -156,13 +163,13 @@ export async function captureMapPhoto(element, tripName, source) {
   ctx.beginPath(); ctx.rect(0, 0, bounds.width, bounds.height); ctx.clip();
   overlays.forEach((overlay, i) => ctx.drawImage(vectors[i], overlay.x, overlay.y, overlay.width, overlay.height));
   ctx.restore();
-  // Translucent branding sits over the added map strip, below every captured route pixel.
-  ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.fillRect(12, bounds.height + 10, bounds.width - 24, 54);
-  ctx.fillStyle = 'rgba(255,255,255,.94)'; ctx.fillRect(0, bounds.height + 74, bounds.width, creditHeight);
+  // Use spare map space when available, keeping the banner below route markers.
+  ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.fillRect(12, bannerBase + 10, bounds.width - 24, 54);
+  ctx.fillStyle = 'rgba(255,255,255,.94)'; ctx.fillRect(0, bannerBase + 74, bounds.width, creditHeight);
   ctx.font = '10px sans-serif';
   ctx.fillStyle = '#36566c'; ctx.textBaseline = 'top';
-  lines.forEach((text, i) => ctx.fillText(text, 8, bounds.height + 74 + 4 + i * 13));
-  const y = bounds.height + 10;
+  lines.forEach((text, i) => ctx.fillText(text, 8, bannerBase + 74 + 4 + i * 13));
+  const y = bannerBase + 10;
   ctx.drawImage(icon, 20, y + 7, 40, 40);
   ctx.fillStyle = '#243747'; ctx.font = '600 16px sans-serif';
   let title = tripName;
