@@ -20,7 +20,16 @@ export function appendPoint(points, point) {
 export function compactSegments(segments) {
   return segments.map(segment => segment.reduce(appendPoint, []));
 }
+export const accuracyNamespace = 'urn:trailtrace:gpx:1';
+export function readGPXAccuracy(node) {
+  const extensions = [...node.children].find(child => child.localName === 'extensions' && child.namespaceURI === node.namespaceURI);
+  const element = extensions && [...extensions.children].find(child => child.localName === 'accuracy' && child.namespaceURI === accuracyNamespace);
+  const text = element?.textContent?.trim();
+  if (!text) return null;
+  const value = Number(text);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
 export function toGPX(track) {
   const escape = value => String(value).replace(/[<>&"']/g, c => ({'<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&apos;'}[c]));
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="TrailTrace" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${escape(track.name)}</name>${track.segments.filter(s => s.length).map(s => `<trkseg>${s.map(p => `<trkpt lat="${p.lat}" lon="${p.lon}">${Number.isFinite(p.altitude) ? `<ele>${p.altitude}</ele>` : ''}${Number.isFinite(p.time) ? `<time>${new Date(p.time).toISOString().replace(/\.\d{3}Z$/, 'Z')}</time>` : ''}</trkpt>`).join('')}</trkseg>`).join('')}</trk></gpx>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="TrailTrace" xmlns="http://www.topografix.com/GPX/1/1" xmlns:tt="${accuracyNamespace}"><trk><name>${escape(track.name)}</name>${track.segments.filter(s => s.length).map(s => `<trkseg>${s.map(p => `<trkpt lat="${p.lat}" lon="${p.lon}">${Number.isFinite(p.altitude) ? `<ele>${p.altitude}</ele>` : ''}${Number.isFinite(p.time) ? `<time>${new Date(p.time).toISOString().replace(/\.\d{3}Z$/, 'Z')}</time>` : ''}${Number.isFinite(p.accuracy) && p.accuracy >= 0 ? `<extensions><tt:accuracy>${p.accuracy}</tt:accuracy></extensions>` : ''}</trkpt>`).join('')}</trkseg>`).join('')}</trk></gpx>`;
 }

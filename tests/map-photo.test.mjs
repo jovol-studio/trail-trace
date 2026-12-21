@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterPixels, captureMapPhoto } from '../assets/map-photo.mjs';
+import { filterPixels, captureMapPhoto, extensionTiles } from '../assets/map-photo.mjs';
 
 test('photo filters lighten terrain and preserve alpha', () => {
   const pixels = new Uint8ClampedArray([50, 100, 150, 190]);
@@ -23,17 +23,18 @@ test('photo refuses missing or unfinished tiles instead of exporting an empty ma
 });
 
 test('photo exports visible tiles at their viewport positions with branding and credits', async t => {
-  const calls = [], labels = [];
+  const calls = [], labels = [], labelPositions = [], clips = [];
   const context = {
-    scale() {}, fillRect() {},
+    scale() {}, fillRect() {}, save() {}, restore() {}, beginPath() {}, rect(...rect) { clips.push(rect); }, clip() {},
     drawImage(image, ...rect) { calls.push({ src: image.src, rect }); },
     measureText(text) { return { width: text.length * 5 }; },
-    fillText(text) { labels.push(text); },
+    fillText(text, x, y) { labels.push(text); labelPositions.push({ text, x, y }); },
   };
   const canvas = { getContext: () => context, toBlob: callback => callback(new Blob(['png'], { type: 'image/png' })) };
   const prior = Object.fromEntries(['Image', 'document', 'getComputedStyle', 'XMLSerializer'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   t.after(() => { for (const [key, descriptor] of Object.entries(prior)) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; } });
-  globalThis.Image = class { set src(value) { this.url = value; queueMicrotask(() => this.onload()); } get src() { return this.url; } };
+  let imageLoads = 0;
+  globalThis.Image = class { naturalWidth = 256; naturalHeight = 256; set src(value) { imageLoads++; this.url = value; queueMicrotask(() => this.onload()); } get src() { return this.url; } };
   globalThis.document = { createElement: () => canvas };
   globalThis.XMLSerializer = class { serializeToString() { return '<svg xmlns="http://www.w3.org/2000/svg"><text>S</text></svg>'; } };
   const endpoint = { getBoundingClientRect: () => ({ left: 36, top: 46, width: 32, height: 32 }), cloneNode: () => ({ removeAttribute() {}, setAttribute() {} }) };
@@ -55,5 +56,40 @@ test('photo exports visible tiles at their viewport positions with branding and 
   assert.ok(labels.includes('TrailTrace'));
   assert.ok(labels.includes('© OpenStreetMap contributors'));
   assert.equal(canvas.width, 4096);
-  assert.equal(canvas.height, 4096);
+  assert.ok(canvas.height > 4096);
+  assert.deepEqual(clips.at(-1), [0, 0, 300, 300]);
+  assert.ok(clips[0][3] > 300);
+  assert.ok(calls[2].rect[1] >= 300, 'branding icon must sit below the map');
+  assert.ok(labelPositions.every(label => label.y >= 300), 'banner text and credits must not cover the route');
+  const before = imageLoads;
+  await captureMapPhoto(element, 'Second export');
+  assert.equal(imageLoads - before, 1, 'repeat export reuses raster tiles and icon; only the current SVG is loaded');
+  const pixelReads = [];
+  let canvasNumber = 0;
+  globalThis.getComputedStyle = () => ({ filter: 'invert(1)', backgroundColor: '#fff' });
+  globalThis.document.createElement = () => {
+    if (canvasNumber++ === 0) return canvas;
+    return { getContext: () => ({ drawImage() {}, getImageData(x, y, width, height) {
+      pixelReads.push([width, height]);
+      return { data: new Uint8ClampedArray(width * height * 4) };
+    }, putImageData() {} }) };
+  };
+  await captureMapPhoto(element, 'Filtered export');
+  assert.deepEqual(pixelReads, [[256, 256]], 'filter original tile pixels instead of reading the full export canvas');
+  assert.equal(canvas.width, 4096);
+
+});
+
+
+test('extended export requests the bottom strip at the current native tile zoom', () => {
+  const requests = [];
+  const map = { getZoom: () => 3, getPixelBounds: () => ({ min: { x: 256, y: 256 } }) };
+  const layer = { options: { maxNativeZoom: 3 }, getTileSize: () => ({ x: 256 }), getTileUrl: coords => { requests.push(coords); return `${coords.z}/${coords.x}/${coords.y}`; } };
+  const tiles = extensionTiles(map, layer, { width: 300, height: 300 }, 95);
+  assert.deepEqual(requests, [{ x: 1, y: 2, z: 3 }, { x: 2, y: 2, z: 3 }]);
+  assert.equal(tiles[0].y, 256);
+  layer.options.maxNativeZoom = 2;
+  const scaled = extensionTiles(map, layer, { width: 300, height: 300 }, 95);
+  assert.equal(scaled[0].height, 512);
+  assert.ok(requests.slice(2).every(coords => coords.z === 2));
 });

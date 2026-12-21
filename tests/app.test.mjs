@@ -35,6 +35,7 @@ function harness(storageFails = false, withMap = false, options = {}) {
   const layer = (kind, options) => ({ kind, options, children: [], addTo(parent) { parent?.children?.push(this); return this; }, clearLayers() { this.children = []; }, getBounds() { return {}; } });
   const L = withMap ? { map: () => map, control: { zoom: layer }, tileLayer: (url, options) => { const tile = { url, options, events: {}, on(name, fn) { this.events[name] = fn; return this; }, addTo() { return this; } }; tileLayers.push(tile); return tile; }, featureGroup: () => { const group = layer(); groups.push(group); return group; }, polyline: () => layer('line'), divIcon: options => options, marker: (position, options) => layer('label', options), circleMarker: (position, options) => layer('dot', options), circle: layer } : undefined;
   const document = {
+    documentElement: new Element(),
     getElementById: id => { assert.ok(elements[id], `Missing DOM id ${id}`); return elements[id]; },
     createElement: () => new Element(),
     createDocumentFragment: () => Object.assign(new Element(), { fragment: true }),
@@ -48,8 +49,8 @@ function harness(storageFails = false, withMap = false, options = {}) {
     removeItem: key => { if (storageFails) throw new Error('Blocked'); stored.delete(key); },
   };
   vm.runInNewContext(source, {
-    ...track, ...ui, mapLayers, document, localStorage,
-    captureMapPhoto: async () => new Blob(['test PNG bytes'], { type: 'image/png' }), File,
+    ...track, ...ui, mapLayers, document, localStorage, AbortController,
+    captureMapPhoto: options.captureMapPhoto || (async () => new Blob(['test PNG bytes'], { type: 'image/png' })), File,
     window: { isSecureContext: true, addEventListener(name, callback) { windowEvents[name] = callback; }, L }, L,
     ResizeObserver: class { observe() {} },
     navigator: { ...options.navigator, geolocation: { getCurrentPosition(callback, error) { locateCallback = callback; locateError = error; }, watchPosition(callback, error) { watchCalls++; positionCallback = callback; watchError = error; return 1; }, clearWatch() {} } },
@@ -466,4 +467,71 @@ test('60 second sampling keeps a continuous route while real GPS gaps start a ne
   h.position(123001, .003);
   track = JSON.parse(h.stored.get('trailtrace.v1')).current;
   assert.equal(track.segments.length, 2);
+});
+
+
+test('day/night toggle persists, restores, and works without storage', () => {
+  const h = harness(), e = h.elements;
+  assert.equal(e['theme-button'].attributes['aria-pressed'], 'false');
+  e['theme-button'].onclick();
+  assert.equal(e['theme-button'].attributes['aria-pressed'], 'true');
+  assert.equal(e['theme-sun'].hidden, false);
+  assert.equal(h.stored.get('trailtrace.theme.v1'), 'night');
+  const restored = harness(false, false, { stored: h.stored });
+  assert.equal(restored.elements['theme-button'].attributes['aria-pressed'], 'true');
+  restored.elements['theme-button'].onclick();
+  assert.equal(h.stored.get('trailtrace.theme.v1'), 'day');
+  const blocked = harness(true);
+  blocked.elements['theme-button'].onclick();
+  assert.equal(blocked.elements['theme-button'].attributes['aria-pressed'], 'true');
+});
+
+
+test('photo dialog opens immediately with loading and stays closed if dismissed before completion', async () => {
+  let finish;
+  const h = harness(false, true, { captureMapPhoto: () => new Promise(resolve => { finish = resolve; }) });
+  const e = h.elements;
+  e.record.onclick(); h.position(1000); e.record.onclick();
+  const pending = e['save-photo'].onclick();
+  assert.equal(e['photo-dialog'].open, true);
+  assert.equal(e['photo-loading'].hidden, false);
+  assert.equal(e['photo-actions'].hidden, true);
+  assert.equal(e['photo-preview'].hidden, true);
+  e['photo-dialog'].close(); e['photo-dialog'].events.close();
+  finish(new Blob(['png'], { type: 'image/png' }));
+  await pending;
+  assert.equal(e['photo-dialog'].open, false);
+  assert.equal(e['photo-preview'].src, undefined);
+  assert.equal(e['save-photo'].disabled, false);
+});
+
+test('photo capture failure is shown in the dialog and ends loading', async () => {
+  const h = harness(false, true, { captureMapPhoto: async () => { throw new Error('Tile failed'); } });
+  const e = h.elements;
+  e.record.onclick(); h.position(1000); e.record.onclick();
+  await e['save-photo'].onclick();
+  assert.equal(e['photo-dialog'].open, true);
+  assert.equal(e['photo-loading'].hidden, true);
+  assert.equal(e['photo-status'].textContent, 'Tile failed');
+  assert.equal(e['photo-actions'].hidden, true);
+});
+
+
+test('closing photo aborts the export and an older result cannot affect a new export', async () => {
+  const requests = [];
+  const h = harness(false, true, { captureMapPhoto: (map, name, source) => new Promise(resolve => requests.push({ resolve, signal: source.signal })) });
+  const e = h.elements;
+  e.record.onclick(); h.position(1000); e.record.onclick();
+  const first = e['save-photo'].onclick();
+  e['photo-dialog'].close(); e['photo-dialog'].events.close();
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(e['save-photo'].disabled, false);
+  const second = e['save-photo'].onclick();
+  requests[0].resolve(new Blob(['old'])); await first;
+  assert.equal(e['photo-loading'].hidden, false);
+  assert.equal(e['photo-preview'].src, undefined);
+  requests[1].resolve(new Blob(['new'])); await second;
+  assert.equal(e['photo-loading'].hidden, true);
+  assert.equal(e['photo-preview'].hidden, false);
+  e['photo-dialog'].events.close();
 });

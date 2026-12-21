@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { distance, distanceBetween, validPoint, toGPX, appendPoint, compactSegments } from '../assets/track.mjs';
+import { distance, distanceBetween, validPoint, toGPX, appendPoint, compactSegments, accuracyNamespace, readGPXAccuracy } from '../assets/track.mjs';
 
 test('great circle distance matches one degree along the equator', () => {
   assert.ok(Math.abs(distanceBetween({ lat: 0, lon: 0 }, { lat: 0, lon: 1 }) - 111194.93) < 1);
@@ -36,4 +36,22 @@ test('stationary runs retain first and latest samples without merging separate v
   assert.deepEqual(live.map(p => p.time), [1, 3]);
   appendPoint(live, p(1.00000001, 4));
   assert.equal(live.length, 3);
+});
+
+
+test('GPX exports accuracy in metres only when known and valid', () => {
+  const xml = toGPX({ name: 'Accuracy', segments: [[12.345, 0, null, undefined, -1, NaN, Infinity].map(accuracy => ({ lat: 1, lon: 2, accuracy }))] });
+  assert.ok(xml.includes(`xmlns:tt="${accuracyNamespace}"`));
+  assert.ok(xml.includes('<extensions><tt:accuracy>12.345</tt:accuracy></extensions>'));
+  assert.ok(xml.includes('<extensions><tt:accuracy>0</tt:accuracy></extensions>'));
+  assert.equal((xml.match(/<extensions>/g) || []).length, 2);
+});
+
+test('GPX accuracy import uses the namespace, preserves precision, and ignores missing or invalid values', () => {
+  const point = (text, namespaceURI = accuracyNamespace) => ({ namespaceURI: 'http://www.topografix.com/GPX/1/1', children: [{ localName: 'extensions', namespaceURI: 'http://www.topografix.com/GPX/1/1', children: [{ localName: 'accuracy', namespaceURI, textContent: text }] }] });
+  assert.equal(readGPXAccuracy(point('12.345')), 12.345);
+  assert.equal(readGPXAccuracy(point('0')), 0);
+  for (const text of ['', '  ', '-1', 'NaN', 'Infinity', 'bad']) assert.equal(readGPXAccuracy(point(text)), null);
+  assert.equal(readGPXAccuracy(point('12', 'urn:other')), null);
+  assert.equal(readGPXAccuracy({ children: [] }), null);
 });

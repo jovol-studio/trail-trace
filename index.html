@@ -9,18 +9,33 @@
   </script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <meta name="theme-color" content="#f5f9fc">
+  <meta id="theme-color" name="theme-color" content="#f5f9fc">
   <meta name="description" content="Record GPS routes, review your coordinates, and export GPX tracks in your browser.">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="TrailTrace">
   <title>TrailTrace</title>
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TrailTrace">
+  <meta property="og:title" content="TrailTrace — Your route. Your story.">
+  <meta property="og:description" content="Track your GPS route, review recorded coordinates, and save your trip as a photo or GPX file.">
+  <meta property="og:url" content="https://jovol-studio.github.io/trail-trace/">
+  <meta property="og:image" content="https://jovol-studio.github.io/trail-trace/assets/social/trail-trace-preview.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="TrailTrace — Your route. Your story. An orange GPS route, coastal road, and walking trail.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="TrailTrace — Your route. Your story.">
+  <meta name="twitter:description" content="Track your GPS route, review recorded coordinates, and save your trip as a photo or GPX file.">
+  <meta name="twitter:image" content="https://jovol-studio.github.io/trail-trace/assets/social/trail-trace-preview.jpg">
+  <meta name="twitter:image:alt" content="TrailTrace — Your route. Your story. An orange GPS route, coastal road, and walking trail.">
   <link rel="manifest" href="site.webmanifest">
   <link rel="icon" type="image/svg+xml" href="assets/icons/trail-trace.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/favicon-32x32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
-  <link rel="stylesheet" href="assets/index.css?v=20261221-viewport">
+  <link rel="stylesheet" href="assets/index.css?v=20261221-theme">
   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
   <script type="module" src="assets/app.js"></script>
 </head>
@@ -31,6 +46,7 @@
       <nav class="header-actions" aria-label="App actions">
         <button class="icon-button" id="reset-button" type="button" disabled aria-label="Reset recording" title="Reset recording"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11a8.5 8.5 0 1 1 2.2 6.3M3.5 4.5V11h6.5"></path></svg></button>
         <button class="icon-button" id="save-photo" type="button" disabled aria-label="Save map photo" title="Save map photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4l2-3h4l2 3h4v14H4Z"></path><circle cx="12" cy="13" r="4"></circle></svg></button>
+        <button class="icon-button" id="theme-button" type="button" aria-label="Switch to night mode" title="Switch to night mode" aria-pressed="false"><span id="theme-moon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.2A8.5 8.5 0 0 1 10.8 3.5a8.5 8.5 0 1 0 9.7 9.7Z"></path></svg></span><span id="theme-sun" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"></path></svg></span></button>
       <button class="icon-button" id="settings-button" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-controls="settings-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"></path><circle cx="9" cy="7" r="3"></circle><circle cx="15" cy="17" r="3"></circle></svg></button>
       </nav>
     </header>
@@ -78,9 +94,10 @@
   <dialog class="settings-dialog" id="photo-dialog" aria-labelledby="photo-title">
     <form method="dialog">
       <div class="dialog-heading"><h2 id="photo-title">Save photo</h2><button class="dialog-close" type="submit" aria-label="Close photo preview"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"></path></svg></button></div>
+      <div id="photo-loading" role="status" hidden><span class="photo-spinner" aria-hidden="true"></span><span>Preparing map photo…</span></div>
       <img id="photo-preview" alt="Your map and recorded route" />
       <p id="photo-status" class="status" role="status"></p>
-      <div class="dialog-actions photo-actions"><a id="photo-download" download>Save to Drive</a><button id="photo-share" class="primary" type="button" autofocus>Save to Photos</button></div>
+      <div id="photo-actions" class="dialog-actions photo-actions"><a id="photo-download" download>Save to Drive</a><button id="photo-share" class="primary" type="button" autofocus>Save to Photos</button></div>
     </form>
   </dialog>
   <dialog class="settings-dialog" id="about-dialog" aria-labelledby="about-title">

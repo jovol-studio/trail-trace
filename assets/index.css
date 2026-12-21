@@ -71,3 +71,37 @@ body{min-width:0;min-height:100svh;overflow-x:clip}
 .site-counter .statcounter {
   margin: 0 auto;
 }
+
+#theme-button span{display:flex}#theme-button circle{fill:none}
+:root[data-theme="night"]{color-scheme:dark;color:#e2edf5;background:#101b27;--border:#35495b;--muted:#a3b8c9;--sky:#243e53}
+[data-theme="night"] .panel,[data-theme="night"] .settings-dialog{background:#182736;color:#e2edf5}
+[data-theme="night"] button,[data-theme="night"] .photo-actions a{background:#203344;color:#dcecf8}
+[data-theme="night"] button:hover:not(:disabled),[data-theme="night"] .photo-actions a:hover{background:#2b465d;border-color:#588aad}
+[data-theme="night"] .app-brand{color:#e2edf5}
+[data-theme="night"] .setting-field input,[data-theme="night"] .setting-field select,[data-theme="night"] #share-app-link{background-color:#101f2d;color:#e2edf5}
+[data-theme="night"] input::placeholder{color:#99aebf}
+[data-theme="night"] .settings-controls select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23dcecf8' stroke-width='1.8'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E")}
+[data-theme="night"] .pill,[data-theme="night"] .appearance-badge{color:#c1dcef;background:#294153}
+[data-theme="night"] .pill.live{color:#ffb6ae;background:#512b30}
+[data-theme="night"] th{background:#223c50;color:#c4ddeb}
+[data-theme="night"] td,[data-theme="night"] th{border-color:#35495b}
+[data-theme="night"] tbody tr:nth-child(even){background:#1c3041}
+[data-theme="night"] .icon-button:disabled{color:#758b9e;background:#1c2a38;border-color:#2d4051}
+[data-theme="night"] .icon-button circle{fill:none}
+[data-theme="night"] .dialog-close{background:transparent;color:#70b9ed}
+[data-theme="night"] .dialog-close:hover:not(:disabled){background:#243e53}
+[data-theme="night"] .primary{background:#087aad;color:#fff;border-color:#087aad}
+[data-theme="night"] .primary:hover:not(:disabled){background:#096991}
+[data-theme="night"] .record-button{background:#34a853;color:#fff;border-color:#34a853}
+[data-theme="night"] .record-button:hover:not(:disabled){background:#2b8c46}
+[data-theme="night"] .record-button.is-recording{background:#ea4335;border-color:#ea4335}
+[data-theme="night"] .record-button.is-recording:hover:not(:disabled){background:#cf362a}
+[data-theme="night"] .map-toolbar button[aria-pressed=true]{background:#d86616;color:#fff;border-color:#d86616}
+[data-theme="night"] .settings-dialog a{color:#85cbf4}
+@media(max-width:380px){.header-actions{gap:4px}.header-actions .icon-button{width:36px;height:40px;min-height:40px}.app-brand img{width:30px;height:30px}.app-brand{font-size:13px}}
+
+#photo-loading{display:flex;min-height:220px;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:var(--muted)}
+.photo-spinner{display:block;width:36px;height:36px;border:3px solid var(--border);border-top-color:#149cdb;border-radius:50%;animation:photo-spin .8s linear infinite}
+#save-photo[aria-busy="true"]{cursor:progress}
+@keyframes photo-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.photo-spinner{animation:none}}

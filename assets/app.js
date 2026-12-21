@@ -1,15 +1,33 @@
-import { distance, distanceBetween, validPoint, toGPX, appendPoint, compactSegments } from './track.mjs';
+import { distance, distanceBetween, validPoint, toGPX, appendPoint, compactSegments, readGPXAccuracy } from './track.mjs';
 import { mapLayers } from './map-layers.mjs';
 import { captureMapPhoto } from './map-photo.mjs';
 import { defaultSettings, normalizeSettings, formatDistance, coordinateRows, exportFilename } from './ui.mjs';
 
 const $ = id => document.getElementById(id);
+let nightMode = false;
+try { nightMode = localStorage.getItem('trailtrace.theme.v1') === 'night'; } catch {}
+function applyTheme() {
+  document.documentElement.setAttribute('data-theme', nightMode ? 'night' : 'day');
+  const label = nightMode ? 'Switch to day mode' : 'Switch to night mode';
+  $('theme-button').setAttribute('aria-label', label);
+  $('theme-button').setAttribute('title', label);
+  $('theme-button').setAttribute('aria-pressed', String(nightMode));
+  $('theme-sun').hidden = !nightMode;
+  $('theme-moon').hidden = nightMode;
+  $('theme-color').setAttribute('content', nightMode ? '#101b27' : '#f5f9fc');
+}
+applyTheme();
+$('theme-button').onclick = () => {
+  nightMode = !nightMode;
+  applyTheme();
+  try { localStorage.setItem('trailtrace.theme.v1', nightMode ? 'night' : 'day'); } catch {}
+};
 const key = 'trailtrace.v1';
 let current = null, mode = 'ready', watch = null, started = 0, follow = false, wakeLock;
 let map, route, endpoints, marker, accuracyCircle, baseLayer, baseLayerUrl;
 let recordingSession = 0, locationRequest = 0, importRequest = 0;
 let resumeOnLoad = false, migratedLegacy = false;
-let savingPhoto = false;
+let savingPhoto = false, photoController = null;
 let photoFile = null, photoUrl = null;
 let settings = { ...defaultSettings };
 try { settings = normalizeSettings(JSON.parse(localStorage.getItem('trailtrace.settings.v1') || '{}')); } catch {}
@@ -308,12 +326,21 @@ $('save-photo').onclick = async () => {
   if (!map) return message('The map is unavailable. Reload it before saving a photo.');
   const name = current.name;
   const filename = exportFilename('png');
+  const controller = new AbortController();
+  photoController = controller;
   savingPhoto = true;
   $('save-photo').setAttribute('aria-busy', 'true');
+  $('save-photo').setAttribute('aria-label', 'Preparing map photo');
+  $('save-photo').setAttribute('title', 'Preparing map photo…');
   render();
-  message('Preparing map photo…');
+  $('photo-preview').hidden = true;
+  $('photo-actions').hidden = true;
+  $('photo-loading').hidden = false;
+  $('photo-status').textContent = '';
+  $('photo-dialog').showModal();
   try {
-    const blob = await captureMapPhoto($('map'), name);
+    const blob = await captureMapPhoto($('map'), name, { map, layer: baseLayer, signal: controller.signal });
+    if (controller.signal.aborted || photoController !== controller || !$('photo-dialog').open) return;
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     photoFile = new File([blob], filename, { type: 'image/png' });
     photoUrl = URL.createObjectURL(photoFile);
@@ -327,13 +354,18 @@ $('save-photo').onclick = async () => {
     $('photo-status').textContent = canShare
       ? ''
       : 'On iPhone, touch and hold the preview to see image saving options. You can also download the PNG.';
-    $('photo-dialog').showModal();
-    message('Map photo ready.');
+    $('photo-preview').hidden = false;
+    $('photo-actions').hidden = false;
   } catch (error) {
-    message(error.name === 'SecurityError' ? 'This map provider blocks photo export. Try Standard or another appearance.' : error.message || 'Could not save the map photo. Try again.');
+    if (photoController === controller && !controller.signal.aborted && $('photo-dialog').open) $('photo-status').textContent = error.name === 'SecurityError' ? 'This map provider blocks photo export. Try Standard or another appearance.' : error.message || 'Could not save the map photo. Try again.';
   } finally {
+    if (photoController !== controller) return;
+    photoController = null;
+    $('photo-loading').hidden = true;
     savingPhoto = false;
     $('save-photo').setAttribute('aria-busy', 'false');
+    $('save-photo').setAttribute('aria-label', 'Save map photo');
+    $('save-photo').setAttribute('title', 'Save map photo');
     render();
   }
 };
@@ -353,6 +385,14 @@ $('photo-share').onclick = async () => {
   }
 };
 $('photo-dialog').addEventListener('close', () => {
+  photoController?.abort();
+  photoController = null;
+  savingPhoto = false;
+  $('photo-loading').hidden = true;
+  $('save-photo').setAttribute('aria-busy', 'false');
+  $('save-photo').setAttribute('aria-label', 'Save map photo');
+  $('save-photo').setAttribute('title', 'Save map photo');
+  render();
   if (photoUrl) URL.revokeObjectURL(photoUrl);
   photoUrl = null; photoFile = null;
   $('photo-preview').removeAttribute('src');
@@ -370,7 +410,7 @@ $('import').addEventListener('change', async event => {
     const readPoint = node => {
       const lat = node.getAttribute('lat'), lon = node.getAttribute('lon');
       if (!lat?.trim() || !lon?.trim()) throw new Error('Missing coordinates');
-      const p = { lat: Number(lat), lon: Number(lon), time: Date.parse(all(node, 'time')[0]?.textContent), altitude: all(node, 'ele')[0] ? Number(all(node, 'ele')[0].textContent) : null };
+      const p = { lat: Number(lat), lon: Number(lon), accuracy: readGPXAccuracy(node), time: Date.parse(all(node, 'time')[0]?.textContent), altitude: all(node, 'ele')[0] ? Number(all(node, 'ele')[0].textContent) : null };
       if (!validPoint(p)) throw new Error('Invalid coordinates');
       return p;
     };
