@@ -69,6 +69,14 @@
       </div>
     </div>
   </main>
+  <dialog class="settings-dialog" id="photo-dialog" aria-labelledby="photo-title">
+    <form method="dialog">
+      <div class="dialog-heading"><h2 id="photo-title">Save photo</h2><button class="icon-button" type="submit" aria-label="Close photo preview">×</button></div>
+      <img id="photo-preview" alt="Your map and recorded route" />
+      <p id="photo-status" class="status" role="status"></p>
+      <div class="photo-actions"><button id="photo-share" class="primary" type="button">Save to Photos</button><a id="photo-download" download>Download PNG</a></div>
+    </form>
+  </dialog>
   <dialog class="settings-dialog" id="about-dialog" aria-labelledby="about-title">
     <form method="dialog">
       <div class="dialog-heading"><div class="about-brand"><img src="assets/icons/trail-trace.svg" width="40" height="40" alt=""><h2 id="about-title">About TrailTrace</h2></div><button class="icon-button" type="submit" aria-label="Close about" autofocus>×</button></div>

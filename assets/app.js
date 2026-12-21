@@ -10,6 +10,7 @@ let map, route, endpoints, marker, accuracyCircle, baseLayer, baseLayerUrl;
 let recordingSession = 0, locationRequest = 0, importRequest = 0;
 let resumeOnLoad = false, migratedLegacy = false;
 let savingPhoto = false;
+let photoFile = null, photoUrl = null;
 let settings = { ...defaultSettings };
 try { settings = normalizeSettings(JSON.parse(localStorage.getItem('trailtrace.settings.v1') || '{}')); } catch {}
 let coordinatePage = 0, coordinateSignature = '', coordinateData = [];
@@ -306,13 +307,21 @@ $('save-photo').onclick = async () => {
   message('Preparing map photo…');
   try {
     const blob = await captureMapPhoto($('map'), name);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.append(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    message('Map photo downloaded.');
+    if (photoUrl) URL.revokeObjectURL(photoUrl);
+    photoFile = new File([blob], filename, { type: 'image/png' });
+    photoUrl = URL.createObjectURL(photoFile);
+    $('photo-preview').src = photoUrl;
+    $('photo-download').href = photoUrl;
+    $('photo-download').download = filename;
+    let canShare = false;
+    try { canShare = !!navigator.share && !!navigator.canShare?.({ files: [photoFile] }); } catch {}
+    $('photo-share').hidden = !canShare;
+    $('photo-share').disabled = false;
+    $('photo-status').textContent = canShare
+      ? 'Tap Save to Photos, then choose Save Image in the share sheet.'
+      : 'On iPhone, touch and hold the preview to see image saving options. You can also download the PNG.';
+    $('photo-dialog').showModal();
+    message('Map photo ready.');
   } catch (error) {
     message(error.name === 'SecurityError' ? 'This map provider blocks photo export. Try Standard or another appearance.' : error.message || 'Could not save the map photo. Try again.');
   } finally {
@@ -321,6 +330,27 @@ $('save-photo').onclick = async () => {
     render();
   }
 };
+$('photo-share').onclick = async () => {
+  if (!photoFile || $('photo-share').disabled) return;
+  $('photo-share').disabled = true;
+  try {
+    // The PNG is already prepared: invoke sharing directly within this tap.
+    await navigator.share({ files: [photoFile] });
+    $('photo-status').textContent = 'Share sheet closed. Choose Save Image there to save to Photos.';
+  } catch (error) {
+    $('photo-status').textContent = error.name === 'AbortError'
+      ? 'Cancelled. Your photo is ready to save when you are.'
+      : 'Could not open sharing. Try again, or touch and hold the preview for image saving options.';
+  } finally {
+    $('photo-share').disabled = false;
+  }
+};
+$('photo-dialog').addEventListener('close', () => {
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photoUrl = null; photoFile = null;
+  $('photo-preview').removeAttribute('src');
+  $('photo-download').removeAttribute('href');
+});
 $('import').addEventListener('change', async event => {
   const file = event.target.files[0]; event.target.value = '';
   if (!file || busy()) return;

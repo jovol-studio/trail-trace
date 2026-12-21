@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { File } from 'node:buffer';
 import * as track from '../assets/track.mjs';
 import * as ui from '../assets/ui.mjs';
 import { mapLayers } from '../assets/map-layers.mjs';
@@ -15,6 +16,7 @@ function harness(storageFails = false, withMap = false, options = {}) {
     replaceChildren(...children) { this.children = []; this.append(...children); }
     addEventListener(name, fn) { this.events[name] = fn; }
     setAttribute(name, value) { (this.attributes ||= {})[name] = value; }
+    removeAttribute(name) { delete this[name]; }
     showModal() { this.open = true; }
     close() { this.open = false; }
   }
@@ -47,9 +49,10 @@ function harness(storageFails = false, withMap = false, options = {}) {
   };
   vm.runInNewContext(source, {
     ...track, ...ui, mapLayers, document, localStorage,
+    captureMapPhoto: async () => new Blob(['test PNG bytes'], { type: 'image/png' }), File,
     window: { isSecureContext: true, addEventListener(name, callback) { windowEvents[name] = callback; }, L }, L,
     ResizeObserver: class { observe() {} },
-    navigator: { geolocation: { getCurrentPosition(callback, error) { locateCallback = callback; locateError = error; }, watchPosition(callback, error) { watchCalls++; positionCallback = callback; watchError = error; return 1; }, clearWatch() {} } },
+    navigator: { ...options.navigator, geolocation: { getCurrentPosition(callback, error) { locateCallback = callback; locateError = error; }, watchPosition(callback, error) { watchCalls++; positionCallback = callback; watchError = error; return 1; }, clearWatch() {} } },
     crypto: { randomUUID: () => `trip-${++uuid}` },
     setInterval: callback => { timer = callback; }, setTimeout, Date: ClockDate, URL, Blob,
     confirm: () => true, location: { href: 'https://example.test/trail-trace/', hostname: 'example.test', protocol: 'https:' },
@@ -371,4 +374,43 @@ test('boot and pagehide on an empty tab do not wipe saved recording data', () =>
   const bad = harness(false, false, { stored: corrupt });
   bad.windowEvents.pagehide();
   assert.equal(corrupt.get('trailtrace.v1'), '{not json');
+});
+
+
+test('photo sharing uses a prepared PNG on the next tap and cancellation keeps the preview', async () => {
+  let shared, rejectShare;
+  const h = harness(false, true, { navigator: {
+    canShare: ({ files }) => files[0].type === 'image/png',
+    share: data => { shared = data; return new Promise((resolve, reject) => { rejectShare = reject; }); },
+  } });
+  const e = h.elements;
+  e.record.onclick(); h.position(1000); e.record.onclick();
+  await e['save-photo'].onclick();
+  assert.equal(shared, undefined);
+  assert.equal(e['photo-dialog'].open, true);
+  assert.equal(e['photo-share'].hidden, false);
+  const pending = e['photo-share'].onclick();
+  assert.equal(shared.files[0].type, 'image/png');
+  assert.match(shared.files[0].name, /^\d{14}-TrailTrace\.png$/);
+  assert.equal(await shared.files[0].text(), 'test PNG bytes');
+  assert.equal(e['photo-share'].disabled, true);
+  rejectShare(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+  await pending;
+  assert.equal(e['photo-share'].disabled, false);
+  assert.match(e['photo-status'].textContent, /Cancelled/);
+  assert.equal(e['photo-dialog'].open, true);
+  e['photo-dialog'].events.close();
+  assert.equal(e['photo-preview'].src, undefined);
+});
+
+test('photo preview offers an explicit PNG download when file sharing is unsupported', async () => {
+  const h = harness(false, true), e = h.elements;
+  e.record.onclick(); h.position(1000); e.record.onclick();
+  await e['save-photo'].onclick();
+  assert.equal(e['photo-dialog'].open, true);
+  assert.equal(e['photo-share'].hidden, true);
+  assert.match(e['photo-download'].download, /^\d{14}-TrailTrace\.png$/);
+  assert.equal(e['photo-preview'].src, e['photo-download'].href);
+  assert.match(e['photo-status'].textContent, /touch and hold/);
+  e['photo-dialog'].events.close();
 });
