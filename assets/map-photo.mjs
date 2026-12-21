@@ -1,3 +1,4 @@
+import { altitudeProfile } from './altitude.mjs';
 // Capture only the visible Leaflet tiles and vector overlays, never map controls.
 const imageCache = new Map();
 function loadImage(src, signal) {
@@ -55,7 +56,7 @@ export function filterPixels(data, filter) {
 }
 
 // Request only the extra map strip used in this exported image, at the current tile zoom.
-export function extensionTiles(map, layer, bounds, extraHeight) {
+export function extensionTiles(map, layer, bounds, extraHeight, topHeight = 0) {
   const zoom = map.getZoom();
   const nativeZoom = Math.min(zoom, layer.options.maxNativeZoom ?? zoom);
   const factor = 2 ** (zoom - nativeZoom);
@@ -64,7 +65,14 @@ export function extensionTiles(map, layer, bounds, extraHeight) {
   const origin = map.getPixelBounds().min;
   const world = 2 ** nativeZoom;
   const result = [];
-  for (let y = Math.floor((origin.y + bounds.height) / size); y <= Math.floor((origin.y + bounds.height + extraHeight - 1) / size); y++) {
+  const rows = new Set();
+  if (topHeight > 0) {
+    for (let y = Math.floor((origin.y - topHeight) / size); y <= Math.floor((origin.y - 1) / size); y++) rows.add(y);
+  }
+  if (extraHeight > 0) {
+    for (let y = Math.floor((origin.y + bounds.height) / size); y <= Math.floor((origin.y + bounds.height + extraHeight - 1) / size); y++) rows.add(y);
+  }
+  for (const y of rows) {
     if (y < 0 || y >= world) continue;
     for (let x = Math.floor(origin.x / size); x <= Math.floor((origin.x + bounds.width - 1) / size); x++) {
       const coords = { x: ((x % world) + world) % world, y, z: nativeZoom };
@@ -78,6 +86,21 @@ export function bannerOffset(mapHeight, routeBottom) {
   // Leave room for the 32px endpoint marker and a gap before the banner.
   const lift = Number.isFinite(routeBottom) ? Math.min(60, Math.max(0, mapHeight - routeBottom - 28)) : 0;
   return mapHeight - lift;
+}
+
+export function altitudePanelOffset(routeTop) {
+  // Use spare space above the route, leaving 28px for its marker and a gap.
+  return Number.isFinite(routeTop) ? Math.min(60, Math.max(0, routeTop - 16)) : 0;
+}
+
+export function altitudePhotoSvg(segments) {
+  const profile = altitudeProfile(segments);
+  if (!profile) return null;
+  const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const ticks = profile.altitudeTicks.map(t => `<line x1="62" x2="616" y1="${t.y}" y2="${t.y}" stroke="#dce7ef"/><text x="52" y="${t.y + 4}" text-anchor="end">${t.label}</text>`).join('');
+  const paths = profile.runs.map(run => run.length === 1 ? `<circle cx="${run[0].x}" cy="${run[0].y}" r="3.5" fill="#ed8737"/>` : `<polyline points="${run.map(p => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="#ed8737" stroke-width="2.5" stroke-linejoin="round"/>`).join('');
+  const times = profile.timeTicks.map(t => `<text x="${t.x}" y="173" text-anchor="${t.x === 62 ? 'start' : t.x === 616 ? 'end' : 'middle'}">${escape(t.label)}</text>`).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="650" height="234" viewBox="0 0 650 234"><rect width="650" height="234" fill="#ffffff" fill-opacity="0.88"/><text x="24" y="24" fill="#243747" font-family="sans-serif" font-size="16" font-weight="600">Altitude</text><g transform="translate(0 30)" font-family="sans-serif" font-size="12" fill="#526b7c">${ticks}<text x="62" y="13">Metres</text>${paths}${times}<text x="339" y="195" text-anchor="middle">Time · local</text></g></svg>`;
 }
 
 export async function captureMapPhoto(element, tripName, source) {
@@ -102,6 +125,11 @@ export async function captureMapPhoto(element, tripName, source) {
   const filter = getComputedStyle(element.querySelector('.leaflet-tile-pane')).filter;
   const credits = element.querySelector('.leaflet-control-attribution')?.textContent?.trim() || '© OpenStreetMap contributors';
   const background = getComputedStyle(element).backgroundColor;
+  const altitudeSvg = source?.altitudeSegments ? altitudePhotoSvg(source.altitudeSegments) : null;
+  const graphWidth = Math.max(1, bounds.width - 24);
+  const graphHeight = graphWidth * 234 / 650;
+  // Reuse space above the route instead of leaving an oversized margin above the panel.
+  const altitudeHeight = altitudeSvg ? Math.max(0, graphHeight + 24 - altitudePanelOffset(source?.routeTop)) : 0;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   // Credits wrap instead of disappearing on narrow phone exports.
@@ -115,26 +143,29 @@ export async function captureMapPhoto(element, tripName, source) {
   const creditHeight = lines.length * 13 + 8;
   const bannerBase = bannerOffset(bounds.height, source?.routeBottom);
   const extraHeight = bannerBase + 74 + creditHeight - bounds.height;
-  const expanded = source ? extensionTiles(source.map, source.layer, bounds, extraHeight) : [];
+  const expanded = source?.map ? extensionTiles(source.map, source.layer, bounds, extraHeight, altitudeHeight) : [];
   const allTiles = [...tiles, ...expanded];
   const pendingImages = new Map();
   const getImage = src => {
     if (!pendingImages.has(src)) pendingImages.set(src, loadImage(src, signal));
     return pendingImages.get(src);
   };
-  const [images, vectors, icon] = await Promise.all([
+  const [images, vectors, icon, altitudeImage] = await Promise.all([
     Promise.all(allTiles.map(tile => getImage(tile.src))),
     Promise.all(overlays.map(overlay => getImage(overlay.src))),
     getImage(new URL('./icons/android-chrome-512x512.png', import.meta.url).href),
+    altitudeSvg ? getImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(altitudeSvg)) : null,
   ]);
   signal?.throwIfAborted();
   const scale = 4096 / Math.max(bounds.width, bounds.height);
-  canvas.width = Math.round(bounds.width * scale); canvas.height = Math.ceil((bounds.height + extraHeight) * scale);
+  canvas.width = Math.round(bounds.width * scale); canvas.height = Math.ceil((bounds.height + extraHeight + altitudeHeight) * scale);
   ctx.scale(scale, scale);
-  ctx.fillStyle = background === 'rgba(0, 0, 0, 0)' ? '#e4f1f8' : background;
-  ctx.fillRect(0, 0, bounds.width, bounds.height + extraHeight);
   ctx.save();
-  ctx.beginPath(); ctx.rect(0, 0, bounds.width, bounds.height + extraHeight); ctx.clip();
+  ctx.translate(0, altitudeHeight);
+  ctx.fillStyle = background === 'rgba(0, 0, 0, 0)' ? '#e4f1f8' : background;
+  ctx.fillRect(0, -altitudeHeight, bounds.width, bounds.height + extraHeight + altitudeHeight);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, -altitudeHeight, bounds.width, bounds.height + extraHeight + altitudeHeight); ctx.clip();
   const filteredTiles = new Map();
   for (let i = 0; i < allTiles.length; i++) {
     signal?.throwIfAborted();
@@ -176,6 +207,8 @@ export async function captureMapPhoto(element, tripName, source) {
   while (title.length > 1 && ctx.measureText(title).width > bounds.width - 104) title = title.slice(0, -2).trimEnd() + '…';
   ctx.fillText(title, 70, y + 10);
   ctx.font = '11px sans-serif'; ctx.fillStyle = '#667b8c'; ctx.fillText('TrailTrace', 70, y + 32);
+  ctx.restore();
+  if (altitudeImage) ctx.drawImage(altitudeImage, 12, 12, graphWidth, graphHeight);
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);

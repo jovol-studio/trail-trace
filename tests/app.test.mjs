@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { File } from 'node:buffer';
 import * as track from '../assets/track.mjs';
 import * as ui from '../assets/ui.mjs';
+import { altitudeProfile } from '../assets/altitude.mjs';
 import { mapLayers } from '../assets/map-layers.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -40,6 +41,7 @@ function harness(storageFails = false, withMap = false, options = {}) {
     documentElement: new Element(),
     getElementById: id => { assert.ok(elements[id], `Missing DOM id ${id}`); return elements[id]; },
     createElement: () => new Element(),
+    createElementNS: () => new Element(),
     createDocumentFragment: () => Object.assign(new Element(), { fragment: true }),
     createTextNode: text => ({ textContent: text }),
     querySelectorAll: () => [elements['about-dialog'], elements['settings-dialog']],
@@ -51,7 +53,7 @@ function harness(storageFails = false, withMap = false, options = {}) {
     removeItem: key => { if (storageFails) throw new Error('Blocked'); stored.delete(key); },
   };
   vm.runInNewContext(source, {
-    ...track, ...ui, mapLayers, document, localStorage, AbortController,
+    ...track, ...ui, altitudeProfile, mapLayers, document, localStorage, AbortController,
     captureMapPhoto: options.captureMapPhoto || (async () => new Blob(['test PNG bytes'], { type: 'image/png' })), File,
     window: { isSecureContext: true, addEventListener(name, callback) { windowEvents[name] = callback; }, L }, L,
     ResizeObserver: class { observe() {} },
@@ -581,4 +583,47 @@ test('clipboard failure exposes a selectable app link', async () => {
   assert.equal(h.elements['share-app-link'].hidden, false);
   assert.equal(h.elements['share-app-link'].value, 'https://example.test/trail-trace/');
   assert.equal(h.elements['share-app-status'].textContent, 'Please copy the link below.');
+});
+
+
+test('altitude graph appears above controls for a restored track and hides after reset', () => {
+  const current = { id: 'height', name: 'Hill', elapsed: 5000, segments: [[{ lat: 1, lon: 2, time: 1000, altitude: 20 }, { lat: 1.1, lon: 2, time: 6000, altitude: 30 }]] };
+  const h = harness(false, false, { stored: new Map([['trailtrace.v1', JSON.stringify({ version: 2, current, mode: 'stopped' })]]) });
+  assert.equal(h.elements['altitude-panel'].hidden, false);
+  assert.equal(h.elements['altitude-range'].textContent, '20–30 m');
+  assert.ok(h.elements['altitude-chart'].children.length > 0);
+  h.elements['reset-button'].onclick();
+  assert.equal(h.elements['altitude-panel'].hidden, true);
+});
+
+
+test('photo altitude option regenerates the preview with or without the graph', async () => {
+  const sources = [];
+  const current = { id: 'photo-height', name: 'Hill', elapsed: 1000, segments: [[{ lat: 1, lon: 2, time: 1000, altitude: 15 }]] };
+  const h = harness(false, true, { stored: new Map([['trailtrace.v1', JSON.stringify({ version: 2, current, mode: 'stopped' })]]), captureMapPhoto: async (map, name, source) => { sources.push(source); return new Blob(['png']); } });
+  const e = h.elements;
+  await e['save-photo'].onclick();
+  assert.equal(e['photo-altitude-option'].hidden, false);
+  assert.equal(sources[0].altitudeSegments, undefined);
+  e['photo-altitude'].checked = true;
+  await e['photo-altitude'].events.change();
+  assert.equal(sources[1].altitudeSegments[0][0].altitude, 15);
+  e['photo-altitude'].checked = false;
+  await e['photo-altitude'].events.change();
+  assert.equal(sources[2].altitudeSegments, undefined);
+  e['photo-dialog'].events.close();
+});
+
+
+test('restored altitude appears in the actual table cells used alongside the graph', () => {
+  const current = { id: 'altitude-table', name: 'Hill', elapsed: 5000, segments: [[
+    { lat: 1, lon: 2, time: 1000, altitude: 6.4, accuracy: 38 },
+    { lat: 1.1, lon: 2, time: 3000, altitude: 0, accuracy: 36 },
+    { lat: 1.2, lon: 2, time: 5000, altitude: null, accuracy: 37 },
+  ]] };
+  const h = harness(false, false, { stored: new Map([['trailtrace.v1', JSON.stringify({ version: 2, current, mode: 'stopped' })]]) });
+  const rows = h.elements.coordinates.children;
+  assert.deepEqual(rows.map(row => row.children[4].textContent), ['6 m', '0 m', 'Not recorded']);
+  assert.deepEqual(rows.map(row => row.children[5].textContent), ['±38 m', '±36 m', '±37 m']);
+  assert.equal(h.elements['altitude-panel'].hidden, false);
 });

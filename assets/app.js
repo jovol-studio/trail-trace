@@ -1,7 +1,8 @@
 import { distance, distanceBetween, validPoint, toGPX, appendPoint, compactSegments, readGPXAccuracy } from './track.mjs';
+import { altitudeProfile } from './altitude.mjs';
 import { mapLayers } from './map-layers.mjs';
 import { captureMapPhoto } from './map-photo.mjs';
-import { defaultSettings, normalizeSettings, formatDistance, coordinateRows, exportFilename } from './ui.mjs';
+import { defaultSettings, normalizeSettings, formatDistance, coordinateRows, exportFilename } from './ui.mjs?v=20261222-altitude';
 
 const $ = id => document.getElementById(id);
 let nightMode = false;
@@ -375,14 +376,20 @@ $('save-photo').onclick = async () => {
   $('photo-actions').hidden = true;
   $('photo-loading').hidden = false;
   $('photo-status').textContent = '';
-  $('photo-dialog').showModal();
+  $('photo-altitude-option').hidden = $('altitude-panel').hidden;
+  if ($('altitude-panel').hidden) $('photo-altitude').checked = false;
+  if (!$('photo-dialog').open) $('photo-dialog').showModal();
   try {
     let routeBottom = -Infinity;
+    let routeTop = Infinity;
     for (const segment of current.segments) for (const point of segment) {
       const y = map.latLngToContainerPoint([point.lat, point.lon]).y;
-      if (Number.isFinite(y)) routeBottom = Math.max(routeBottom, y);
+      if (Number.isFinite(y)) {
+        routeBottom = Math.max(routeBottom, y);
+        routeTop = Math.min(routeTop, y);
+      }
     }
-    const blob = await captureMapPhoto($('map'), name, { map, layer: baseLayer, signal: controller.signal, routeBottom });
+    const blob = await captureMapPhoto($('map'), name, { map, layer: baseLayer, signal: controller.signal, routeBottom, routeTop, altitudeSegments: $('photo-altitude').checked ? current.segments : undefined });
     if (controller.signal.aborted || photoController !== controller || !$('photo-dialog').open) return;
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     photoFile = new File([blob], filename, { type: 'image/png' });
@@ -412,6 +419,13 @@ $('save-photo').onclick = async () => {
     render();
   }
 };
+$('photo-altitude').addEventListener('change', () => {
+  if (!$('photo-dialog').open) return;
+  photoController?.abort();
+  photoController = null;
+  savingPhoto = false;
+  return $('save-photo').onclick();
+});
 $('photo-share').onclick = async () => {
   if (!photoFile || $('photo-share').disabled) return;
   $('photo-share').disabled = true;
@@ -480,12 +494,40 @@ if (resumeOnLoad) start(true);
 else if (migratedLegacy) persist();
 if (map) new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 
+function renderAltitudeChart() {
+  const profile = altitudeProfile(current?.segments);
+  $('altitude-panel').hidden = !profile;
+  const chart = $('altitude-chart');
+  chart.replaceChildren();
+  if (!profile) return;
+  $('altitude-range').textContent = `${Math.round(profile.minAltitude)}–${Math.round(profile.maxAltitude)} m`;
+  chart.setAttribute('aria-label', `Altitude over local recording time, from ${profile.minAltitude.toFixed(1)} to ${profile.maxAltitude.toFixed(1)} metres`);
+  const add = (tag, attributes, text) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    chart.append(node);
+  };
+  for (const tick of profile.altitudeTicks) {
+    add('line', { x1: 62, x2: 616, y1: tick.y, y2: tick.y, class: 'altitude-grid' });
+    add('text', { x: 52, y: tick.y + 4, 'text-anchor': 'end' }, tick.label);
+  }
+  add('text', { x: 62, y: 13 }, 'Metres');
+  for (const run of profile.runs) {
+    if (run.length === 1) add('circle', { cx: run[0].x, cy: run[0].y, r: 3.5, class: 'altitude-point' });
+    else add('polyline', { points: run.map(point => `${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' '), class: 'altitude-line' });
+  }
+  for (const tick of profile.timeTicks) add('text', { x: tick.x, y: 173, 'text-anchor': tick.x === 62 ? 'start' : tick.x === 616 ? 'end' : 'middle' }, tick.label);
+  add('text', { x: 339, y: 195, 'text-anchor': 'middle' }, 'Time · local');
+}
+
 function renderCoordinates(force = false) {
   const signature = `${current?.id || ''}:${count(current)}:${current?.segments.at(-1)?.at(-1)?.time ?? ''}`;
   if (signature !== coordinateSignature) {
     const sameTrack = coordinateSignature.startsWith(`${current?.id}:`);
     const atLastPage = coordinatePage === Math.max(0, Math.ceil(coordinateData.length / pageSize) - 1);
     coordinateData = coordinateRows(current);
+    renderAltitudeChart();
     coordinatePage = !sameTrack ? 0 : atLastPage ? Math.max(0, Math.ceil(coordinateData.length / pageSize) - 1) : coordinatePage;
     coordinateSignature = signature;
     force = true;

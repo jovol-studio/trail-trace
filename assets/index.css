@@ -108,3 +108,7 @@ body{min-width:0;min-height:100svh;overflow-x:clip}
 
 #route-color-outline{stroke-width:6}#route-color-swatch{stroke-width:3.5}
 @media(max-width:520px){.app-header{height:auto;min-height:64px;flex-wrap:wrap;padding:12px 0;row-gap:10px}.header-actions{margin-left:auto;gap:4px}}
+
+.altitude-panel .section-heading{margin-bottom:8px}#altitude-chart{display:block;width:100%;height:auto;overflow:visible}#altitude-chart text{fill:var(--muted);font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.altitude-grid{stroke:var(--border);stroke-width:1}.altitude-line{fill:none;stroke:var(--orange);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}.altitude-point{fill:var(--orange)}
+
+.photo-option{margin-top:16px;padding:10px 0;border-bottom:1px solid var(--border)}

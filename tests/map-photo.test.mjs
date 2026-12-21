@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterPixels, captureMapPhoto, extensionTiles, bannerOffset } from '../assets/map-photo.mjs';
+import { filterPixels, captureMapPhoto, extensionTiles, bannerOffset, altitudePanelOffset } from '../assets/map-photo.mjs';
 
 test('photo filters lighten terrain and preserve alpha', () => {
   const pixels = new Uint8ClampedArray([50, 100, 150, 190]);
@@ -25,7 +25,7 @@ test('photo refuses missing or unfinished tiles instead of exporting an empty ma
 test('photo exports visible tiles at their viewport positions with branding and credits', async t => {
   const calls = [], labels = [], labelPositions = [], clips = [];
   const context = {
-    scale() {}, fillRect() {}, save() {}, restore() {}, beginPath() {}, rect(...rect) { clips.push(rect); }, clip() {},
+    scale() {}, translate() {}, fillRect() {}, save() {}, restore() {}, beginPath() {}, rect(...rect) { clips.push(rect); }, clip() {},
     drawImage(image, ...rect) { calls.push({ src: image.src, rect }); },
     measureText(text) { return { width: text.length * 5 }; },
     fillText(text, x, y) { labels.push(text); labelPositions.push({ text, x, y }); },
@@ -64,6 +64,18 @@ test('photo exports visible tiles at their viewport positions with branding and 
   const before = imageLoads;
   await captureMapPhoto(element, 'Second export');
   assert.equal(imageLoads - before, 1, 'repeat export reuses raster tiles and icon; only the current SVG is loaded');
+  const mapOnlyHeight = canvas.height;
+  await captureMapPhoto(element, 'Altitude export', { altitudeSegments: [[{ time: 1000, altitude: 12 }, { time: 2000, altitude: 20 }]] });
+  assert.ok(canvas.height > mapOnlyHeight);
+  assert.match(decodeURIComponent(calls.at(-1).src), />Altitude</);
+  assert.deepEqual(calls.at(-1).rect, [12, 12, 276, 276 * 234 / 650], 'graph is inset like the branding banner');
+  assert.match(decodeURIComponent(calls.at(-1).src), /fill-opacity="0.88"/);
+  assert.ok(clips.at(-2)[1] < 0, 'map tiles extend behind the graph');
+  assert.deepEqual(clips.at(-1), [0, 0, 300, 300], 'route stays in its original viewport below the graph');
+  const fullAltitudeHeight = canvas.height;
+  await captureMapPhoto(element, 'Compact altitude export', { routeTop: 120, altitudeSegments: [[{ time: 1000, altitude: 12 }, { time: 2000, altitude: 20 }]] });
+  assert.ok(Math.abs(fullAltitudeHeight - canvas.height - 60 * 4096 / 300) < 1, 'remove unused top margin from the exported photo');
+  assert.equal(calls.at(-1).rect[1], 12, 'keep a small consistent margin above the altitude panel');
   const pixelReads = [];
   let canvasNumber = 0;
   globalThis.getComputedStyle = () => ({ filter: 'invert(1)', backgroundColor: '#fff' });
@@ -101,4 +113,25 @@ test('banner moves up into unused map space but stays below route endpoints', ()
   assert.equal(bannerOffset(400, 395), 400);
   assert.equal(bannerOffset(400, undefined), 400);
   for (const bottom of [260, 350]) assert.ok(bannerOffset(400, bottom) + 10 > bottom + 16);
+});
+
+test('altitude panel moves closer only when space above the route permits', () => {
+  assert.equal(altitudePanelOffset(120), 60);
+  assert.equal(altitudePanelOffset(40), 24);
+  assert.equal(altitudePanelOffset(0), 0);
+  assert.equal(altitudePanelOffset(undefined), 0);
+  for (const top of [20, 40, 120]) {
+    assert.ok(top + 12 - altitudePanelOffset(top) >= 28, 'keep marker clearance below the panel');
+  }
+});
+
+
+test('altitude export extends real map tiles above the route viewport', () => {
+  const map = { getZoom: () => 3, getPixelBounds: () => ({ min: { x: 256, y: 512 } }) };
+  const layer = { options: {}, getTileSize: () => ({ x: 256 }), getTileUrl: c => `${c.z}/${c.x}/${c.y}` };
+  const tiles = extensionTiles(map, layer, { width: 300, height: 300 }, 95, 120);
+  assert.deepEqual(tiles.map(t => t.y), [-256, -256, 256, 256]);
+  assert.deepEqual(tiles.slice(0, 2).map(t => t.src), ['3/1/1', '3/2/1']);
+  assert.equal(new Set(tiles.map(t => t.src)).size, tiles.length);
+  assert.ok(extensionTiles(map, layer, { width: 300, height: 300 }, 95, 900).every(t => !t.src.includes('/-')));
 });
